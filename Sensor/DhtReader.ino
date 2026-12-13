@@ -2,17 +2,35 @@
 
 #include "Logger.h"
 
+#if defined(ARDUINO_ARCH_ESP32)
+#include "driver/gpio.h"
+#endif
+
 namespace
 {
+  /*
+   * Reads the data line. gpio_get_level() is the thin IDF level read; it skips
+   * the periman bookkeeping of digitalRead() and keeps the pulse measurement
+   * jitter small.
+   */
+  inline int read_line( unsigned pin )
+  {
+#if defined(ARDUINO_ARCH_ESP32)
+    return gpio_get_level( (gpio_num_t)pin );
+#else
+    return digitalRead( pin );
+#endif
+  }
+
   /*
    * Waits until the line leaves 'level'. Returns false when the timeout is
    * exceeded. Microseconds only, no cycle counting, so the bound is real.
    */
-  inline bool wait_while( unsigned pin, uint8_t level, unsigned long timeout_us )
+  inline bool wait_while( unsigned pin, int level, unsigned long timeout_us )
   {
     const unsigned long start = micros();
 
-    while( digitalRead( pin ) == level )
+    while( read_line( pin ) == level )
     {
       if( ( micros() - start ) > timeout_us )
       {
@@ -22,6 +40,28 @@ namespace
 
     return true;
   }
+
+  // interrupts are only disabled for the transfer itself, bounded to a few ms
+  struct InterruptGuard
+  {
+    InterruptGuard() { noInterrupts(); }
+    ~InterruptGuard() { interrupts(); }
+  };
+}
+
+const char *DhtReader::result_name( Result result )
+{
+  switch( result )
+  {
+    case Result::OK:               return "ok";
+    case Result::LINE_STUCK_LOW:   return "data line stuck low (short, or sensor without power)";
+    case Result::NO_RESPONSE:      return "no response (check wiring and the 4.7-10 kOhm pullup)";
+    case Result::RESPONSE_TIMEOUT: return "response pulses too long";
+    case Result::BIT_TIMEOUT:      return "timeout in the middle of the transfer";
+    case Result::CHECKSUM:         return "checksum mismatch";
+  }
+
+  return "unknown";
 }
 
 void DhtReader::begin()
@@ -114,23 +154,33 @@ void DhtReader::run()
 
 void DhtReader::read_sensor( unsigned sensor, unsigned long now )
 {
-  float temp_celsius = NAN;
-  float humidity = NAN;
-
   Reading &r = readings[sensor];
 
-  if( !read_raw( SENSOR_PINS[sensor], temp_celsius, humidity ) )
+  r.last_result = read_raw( SENSOR_PINS[sensor], r );
+
+  if( r.last_result != Result::OK )
   {
     failures[sensor]++;
     r.valid = false;
 
+    String detail = result_name( r.last_result );
+
+    if( r.last_result == Result::BIT_TIMEOUT )
+    {
+      detail += " at bit " + String( r.last_failed_bit );
+    }
+    else if( r.last_result == Result::CHECKSUM )
+    {
+      detail += String( " got 0x" ) + String( r.last_checksum_got, HEX ) +
+                " expected 0x" + String( r.last_checksum_calc, HEX );
+    }
+
     LOG.warn( String( "sensor " ) + String( sensor ) + " read failed (" +
-              String( failures[sensor] ) + "/" + String( DHT_FAILURES_BEFORE_RESET ) + ")" );
+              String( failures[sensor] ) + "/" + String( DHT_FAILURES_BEFORE_RESET ) +
+              "): " + detail );
     return;
   }
 
-  r.temp_celsius = temp_celsius;
-  r.humidity = humidity;
   r.valid = true;
   r.updated_at = now;
 
@@ -185,80 +235,104 @@ void DhtReader::set_power( bool on )
  * One transaction: start signal, wait for the response, then 40 bits.
  *
  * Bit 0 and bit 1 differ by the length of the high pulse (~27 us vs ~70 us),
- * so 50 us is a safe threshold. The waits are bounded, which keeps the
- * interrupts-off section short even when the sensor stops in the middle of a
- * transfer.
+ * so 50 us is a safe threshold. Interrupts are disabled for the transfer so a
+ * WiFi interrupt cannot stretch a pulse; all waits have a microsecond bound, so
+ * the section stays a few milliseconds even when the sensor stops in the
+ * middle of a transfer.
  */
-bool DhtReader::read_raw( unsigned pin, float &temp_celsius, float &humidity )
+DhtReader::Result DhtReader::read_raw( unsigned pin, Reading &reading )
 {
   uint8_t data[5] = { 0, 0, 0, 0, 0 };
 
-  // start signal: hold the line low for >= 1 ms, then release it
-  pinMode( pin, OUTPUT );
+  // the line must idle high, otherwise the sensor has no power or the data
+  // line is shorted to ground
+  pinMode( pin, INPUT_PULLUP );
+
+  if( read_line( pin ) == 0 )
+  {
+    return Result::LINE_STUCK_LOW;
+  }
+
+  // start signal: hold the line low for >= 1 ms, then release it.
+  // Set the latch before switching to output so the line never glitches high.
   digitalWrite( pin, LOW );
+  pinMode( pin, OUTPUT );
   delayMicroseconds( DHT_START_LOW_US );
   pinMode( pin, INPUT_PULLUP );
 
-  // the sensor answers with ~80 us low followed by ~80 us high; a missing
-  // sensor never pulls the line low and ends here after a few microseconds
-  if( !wait_while( pin, HIGH, DHT_RESPONSE_TIMEOUT_US ) ) { return false; }
-  if( !wait_while( pin, LOW,  DHT_PULSE_TIMEOUT_US ) )    { return false; }
-  if( !wait_while( pin, HIGH, DHT_PULSE_TIMEOUT_US ) )    { return false; }
+  Result result = Result::OK;
 
-  bool ok = true;
-
-  noInterrupts();
-
-  for( unsigned i = 0; i < 40 && ok; i++ )
   {
-    if( !wait_while( pin, LOW, DHT_PULSE_TIMEOUT_US ) )
+    InterruptGuard guard;
+
+    // the sensor answers with ~80 us low, then ~80 us high. A missing sensor
+    // never pulls the line low and ends up in NO_RESPONSE.
+    if( !wait_while( pin, 1, DHT_RESPONSE_TIMEOUT_US ) )
     {
-      ok = false;
-      break;
+      result = Result::NO_RESPONSE;
+    }
+    else if( !wait_while( pin, 0, DHT_PULSE_TIMEOUT_US ) ||
+             !wait_while( pin, 1, DHT_PULSE_TIMEOUT_US ) )
+    {
+      result = Result::RESPONSE_TIMEOUT;
     }
 
-    const unsigned long high_start = micros();
-
-    if( !wait_while( pin, HIGH, DHT_PULSE_TIMEOUT_US ) )
+    for( unsigned i = 0; i < 40 && result == Result::OK; i++ )
     {
-      ok = false;
-      break;
-    }
+      if( !wait_while( pin, 0, DHT_PULSE_TIMEOUT_US ) )
+      {
+        result = Result::BIT_TIMEOUT;
+        reading.last_failed_bit = i;
+        break;
+      }
 
-    const unsigned long high_us = micros() - high_start;
+      const unsigned long high_start = micros();
 
-    data[i / 8] <<= 1;
+      if( !wait_while( pin, 1, DHT_PULSE_TIMEOUT_US ) )
+      {
+        result = Result::BIT_TIMEOUT;
+        reading.last_failed_bit = i;
+        break;
+      }
 
-    if( high_us > DHT_ONE_THRESHOLD_US )
-    {
-      data[i / 8] |= 1;
+      const unsigned long high_us = micros() - high_start;
+
+      data[i / 8] <<= 1;
+
+      if( high_us > DHT_ONE_THRESHOLD_US )
+      {
+        data[i / 8] |= 1;
+      }
     }
   }
 
-  interrupts();
-
-  if( !ok )
+  if( result != Result::OK )
   {
-    return false;
+    return result;
   }
 
-  if( data[4] != (uint8_t)( ( data[0] + data[1] + data[2] + data[3] ) & 0xFF ) )
+  const uint8_t checksum = (uint8_t)( ( data[0] + data[1] + data[2] + data[3] ) & 0xFF );
+
+  reading.last_checksum_got = data[4];
+  reading.last_checksum_calc = checksum;
+
+  if( data[4] != checksum )
   {
-    return false;
+    return Result::CHECKSUM;
   }
 
   const uint16_t raw_humidity = ( (uint16_t)data[0] << 8 ) | data[1];
   const uint16_t raw_temperature = ( (uint16_t)( data[2] & 0x7F ) << 8 ) | data[3];
 
-  humidity = raw_humidity / 10.0f;
-  temp_celsius = raw_temperature / 10.0f;
+  reading.humidity = raw_humidity / 10.0f;
+  reading.temp_celsius = raw_temperature / 10.0f;
 
   if( data[2] & 0x80 )
   {
-    temp_celsius = -temp_celsius;
+    reading.temp_celsius = -reading.temp_celsius;
   }
 
-  return true;
+  return Result::OK;
 }
 
 bool DhtReader::has_valid_reading() const

@@ -38,6 +38,28 @@ FIELDS = [
 ]
 
 
+def local_addresses():
+    """Best effort list of this host's IPv4 addresses."""
+    addresses = set()
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addresses.add(info[4][0])
+    except OSError:
+        pass
+
+    # the address used towards the outside, without sending a packet
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.connect(("192.0.2.1", 9))
+        addresses.add(probe.getsockname()[0])
+        probe.close()
+    except OSError:
+        pass
+
+    return sorted(a for a in addresses if not a.startswith("127."))
+
+
 def parse_keyvalue(line):
     """Parse 'K1=V1;K2=V2;...' into a dict."""
     message = {}
@@ -71,6 +93,11 @@ def main():
     parser.add_argument("--csv", default=DEFAULT_CSV, help=f"CSV file (default: {DEFAULT_CSV})")
     parser.add_argument("--log", default=DEFAULT_LOG, help=f"log file (default: {DEFAULT_LOG})")
     parser.add_argument("--quiet", action="store_true", help="do not print every datagram")
+    parser.add_argument(
+        "--raw",
+        action="store_true",
+        help="print every datagram before parsing, including unknown actions",
+    )
     args = parser.parse_args()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -79,6 +106,17 @@ def main():
 
     print(
         f"listening on udp/{args.port}, csv={args.csv}, log={args.log}",
+        flush=True,
+    )
+
+    # Printing the local addresses helps to compare them with the SERVER_TARGETS
+    # in Sensor/secrets.h and with the source address of the datagrams.
+    for address in local_addresses():
+        print(f"  local address: {address}", flush=True)
+
+    print(
+        "  no datagrams? check the firewall, e.g. 'sudo ufw allow 22000/udp',\n"
+        "  and confirm with 'sudo tcpdump -ni any udp port %d'" % args.port,
         flush=True,
     )
 
@@ -98,6 +136,9 @@ def main():
                 break
 
             text = data.decode("utf-8", "replace")
+
+            if args.raw:
+                print(f"{addr[0]}:{addr[1]} raw: {text.strip()}", flush=True)
 
             for line in text.splitlines():
                 line = line.strip()
@@ -136,6 +177,12 @@ def main():
 
                     if not args.quiet:
                         print(f"{addr[0]}:{addr[1]} [LOG] {entry}", flush=True)
+
+                else:
+                    print(
+                        f"{addr[0]}:{addr[1]} ignored action {action!r}: {line}",
+                        flush=True,
+                    )
 
     return 0
 

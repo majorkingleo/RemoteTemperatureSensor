@@ -17,27 +17,45 @@
  * reboots before the first UDP message is sent (see the "interrupt watchdog"
  * reset reason).
  *
- * All waits below are microsecond based with a hard upper bound, so a missing
- * or dead sensor costs at most a few microseconds, and a half finished
- * transfer at most a few milliseconds.
+ * Every wait below has a microsecond bound, so a missing sensor costs a few
+ * hundred microseconds and a half finished transfer a few milliseconds.
  *
  * The DHT22 must not be sampled more often than every 2 s and sometimes locks
  * up completely (see ../pi_sensor). A failed read is retried, and after
  * DHT_FAILURES_BEFORE_RESET failures in a row the sensor power is cycled via
  * PIN_DHT_POWER, which is what recovered the sensor on the Raspberry Pi.
  *
- * Usage: begin() once in setup(), run() from every loop() iteration.
+ * A failed read reports where it failed (no response, timeout at bit N,
+ * checksum), which tells a wiring problem from a bit timing problem.
  */
 class DhtReader
 {
 public:
+  enum class Result : uint8_t
+  {
+    OK,
+    LINE_STUCK_LOW,     // data line is low before the start signal: shorted,
+                        // or the sensor has no power
+    NO_RESPONSE,        // the sensor never pulled the line low: not connected
+    RESPONSE_TIMEOUT,   // the response pulses were too long
+    BIT_TIMEOUT,        // the transfer stopped in the middle
+    CHECKSUM            // 40 bits received, checksum mismatch
+  };
+
   struct Reading
   {
     float temp_celsius = std::numeric_limits<float>::quiet_NaN();
     float humidity = std::numeric_limits<float>::quiet_NaN();
     bool valid = false;
     unsigned long updated_at = 0;
+
+    Result last_result = Result::NO_RESPONSE;
+    unsigned last_failed_bit = 0;
+    uint8_t last_checksum_got = 0;
+    uint8_t last_checksum_calc = 0;
   };
+
+  static const char *result_name( Result result );
 
 protected:
   static constexpr unsigned MAX_SENSORS = 2;
@@ -86,8 +104,8 @@ protected:
   void start_power_cycle( unsigned long now );
   void set_power( bool on );
 
-  // one 40 bit transaction, returns false on timeout or checksum error
-  static bool read_raw( unsigned pin, float &temp_celsius, float &humidity );
+  // one 40 bit transaction, reports where it failed in 'reading'
+  static Result read_raw( unsigned pin, Reading &reading );
 };
 
 #endif

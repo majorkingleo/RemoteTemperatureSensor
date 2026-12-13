@@ -66,7 +66,13 @@ TIME=650922;SEQ=162;MAC=D8:BC:38:FA:EF:20;IP=192.168.1.137;ACTION=Log;LEVEL=INFO
 
 - `TIME` is the uptime in milliseconds, the server timestamps on receipt.
 - One `SensorReading` is sent per valid sensor every `SEND_INTERVAL_MS`
-  (default 30 s). A failed read is reported as a `Log` warning instead.
+  (default 10 s), plus a `Log` heartbeat with uptime, RSSI, the UDP target
+  count and the number of send failures. A failed read is reported as a `Log`
+  warning instead of a reading.
+- The first message is sent immediately after connecting, and every send is
+  logged at `DEBUG` level on the serial console (`sent reading ...`,
+  `sent log: alive ...`). If a datagram cannot be queued or transmitted,
+  `beginPacket failed` / `endPacket failed` is printed with the target.
 - `Data` messages go to the subnet broadcast address.
 
 ## Debug output
@@ -88,9 +94,31 @@ Log lines are `[LEVEL] message` on serial and are additionally sent as
 
 ```bash
 ./tools/sensor_listener.py                    # writes sensor_readings.csv + sensor.log
+./tools/sensor_listener.py --raw              # print every datagram before parsing
 ./tools/sensor_listener.py --quiet            # no per datagram output
 ./tools/sensor_listener.py --port 22000 --csv /tmp/readings.csv
 ```
+
+The listener prints its local addresses and a firewall reminder on startup, and
+reports datagrams whose action it does not know instead of dropping them
+silently.
+
+### Nothing arrives on the PC
+
+The firmware reports every send on the serial console, so compare the two sides:
+
+```bash
+# on the PC: do the datagrams reach the interface at all?
+sudo tcpdump -ni any udp port 22000
+```
+
+- `sent ...` lines on serial and nothing in tcpdump: the packet is lost on the
+  way - firewall on the PC (`sudo ufw allow 22000/udp`), or the AP blocks
+  client-to-client traffic.
+- nothing in tcpdump but no `failed` line either: the sensor is not connected to
+  the WiFi you think, check `wifi: <ip>` and `broadcast: <ip>`.
+- `beginPacket failed` / `endPacket failed` on serial: the target list is
+  invalid, compare it with the listener's `local address` output.
 
 ## Configuration
 

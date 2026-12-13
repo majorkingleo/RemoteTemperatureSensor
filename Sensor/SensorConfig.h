@@ -37,10 +37,10 @@ constexpr unsigned long DHT_SAMPLE_INTERVAL_MS = 2500;
 constexpr unsigned long DHT_START_LOW_US = 1200;
 
 // A present sensor pulls the line low within ~20-40 us after the start signal
-constexpr unsigned long DHT_RESPONSE_TIMEOUT_US = 200;
+constexpr unsigned long DHT_RESPONSE_TIMEOUT_US = 300;
 
 // Longest pulse of the transfer is ~80 us (bit 1 high phase)
-constexpr unsigned long DHT_PULSE_TIMEOUT_US = 120;
+constexpr unsigned long DHT_PULSE_TIMEOUT_US = 150;
 
 // Bit 0 has a ~27 us high phase, bit 1 a ~70 us one
 constexpr unsigned long DHT_ONE_THRESHOLD_US = 50;
@@ -63,7 +63,7 @@ constexpr unsigned long DHT_POWER_ON_SETTLE_MS = 2000;
 constexpr unsigned UDP_PORT = 22000;
 
 // Broadcast the sensor values and log lines every N milliseconds
-constexpr unsigned long SEND_INTERVAL_MS = 30000;
+constexpr unsigned long SEND_INTERVAL_MS = 10000;
 
 // Send a Log heartbeat line together with the sensor values
 constexpr bool SEND_HEARTBEAT = true;

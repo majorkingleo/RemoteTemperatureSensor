@@ -124,11 +124,19 @@ void send_pending_readings()
     return;
   }
 
-  send_action->send_log( "INFO",
+  const String heartbeat =
     String( "alive uptime=" ) + String( millis() / 1000 ) +
     " rssi=" + String( WiFi.RSSI() ) +
     " targets=" + String( send_action->target_count() ) +
-    " power_cycles=" + String( dht.get_power_cycles() ) );
+    " power_cycles=" + String( dht.get_power_cycles() ) +
+    " sent=" + String( send_action->sent_count() ) +
+    " failed=" + String( send_action->failed_count() );
+
+  const bool ok = send_action->send_log( "INFO", heartbeat );
+
+  // DEBUG stays on the serial console only, so this cannot recurse into the
+  // UDP sink that produced it
+  LOG.debug( String( "sent log: " ) + heartbeat + ( ok ? "" : " FAILED" ) );
 }
 
 void update_status_led()

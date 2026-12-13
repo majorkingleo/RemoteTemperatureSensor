@@ -29,6 +29,7 @@ private:
 
   unsigned long count = 0;
   unsigned long failed = 0;
+  unsigned long sent_ok = 0;
 
 public:
 
@@ -38,6 +39,7 @@ public:
 
   unsigned target_count() const { return server_ips.size(); }
   unsigned long failed_count() const { return failed; }
+  unsigned long sent_count() const { return sent_ok; }
 
   // heart beat / generic action, same as the RemoteButton protocol
   bool send( const String & action );

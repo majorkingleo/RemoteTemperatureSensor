@@ -137,7 +137,11 @@ bool SendAction::send_line( const String & line )
     }
   }
 
-  if( !ok )
+  if( ok )
+  {
+    sent_ok++;
+  }
+  else
   {
     failed++;
   }
