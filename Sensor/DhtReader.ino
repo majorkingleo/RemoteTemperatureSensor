@@ -156,12 +156,31 @@ void DhtReader::read_sensor( unsigned sensor, unsigned long now )
 {
   Reading &r = readings[sensor];
 
+  if( disabled[sensor] )
+  {
+    if( now < reprobe_after[sensor] )
+    {
+      return;
+    }
+
+    // re-probe window: give the sensor another chance
+    disabled[sensor] = false;
+    never_answered[sensor] = 0;
+
+    LOG.info( String( "sensor " ) + String( sensor ) + " re-probing" );
+  }
+
   r.last_result = read_raw( SENSOR_PINS[sensor], r );
 
   if( r.last_result != Result::OK )
   {
     failures[sensor]++;
     r.valid = false;
+
+    if( !ever_valid[sensor] )
+    {
+      never_answered[sensor]++;
+    }
 
     String detail = result_name( r.last_result );
 
@@ -175,38 +194,56 @@ void DhtReader::read_sensor( unsigned sensor, unsigned long now )
                 " expected 0x" + String( r.last_checksum_calc, HEX );
     }
 
-    LOG.warn( String( "sensor " ) + String( sensor ) + " read failed (" +
-              String( failures[sensor] ) + "/" + String( DHT_FAILURES_BEFORE_RESET ) +
-              "): " + detail );
+    // only the first failure of a run and the one that triggers the power
+    // cycle go out as a warning, the ones in between stay on the console
+    if( failures[sensor] == 1 || failures[sensor] >= DHT_FAILURES_BEFORE_RESET )
+    {
+      LOG.warn( String( "sensor " ) + String( sensor ) + " read failed (" +
+                String( failures[sensor] ) + "/" + String( DHT_FAILURES_BEFORE_RESET ) +
+                "): " + detail );
+    }
+    else
+    {
+      LOG.debug( String( "sensor " ) + String( sensor ) + " read failed (" +
+                 String( failures[sensor] ) + "): " + detail );
+    }
+
+    if( !ever_valid[sensor] && never_answered[sensor] >= DHT_NEVER_ANSWERED_READS )
+    {
+      disabled[sensor] = true;
+      reprobe_after[sensor] = now + DHT_REPROBE_MS;
+
+      LOG.warn( String( "sensor " ) + String( sensor ) + " never answered, disabling it; "
+                "check wiring and the pullup. next try in " +
+                String( DHT_REPROBE_MS / 1000 ) + " s" );
+    }
+
     return;
+  }
+
+  if( disabled[sensor] || never_answered[sensor] > 0 )
+  {
+    LOG.info( String( "sensor " ) + String( sensor ) + " is answering again" );
   }
 
   r.valid = true;
   r.updated_at = now;
 
   failures[sensor] = 0;
+  never_answered[sensor] = 0;
   ever_valid[sensor] = true;
 }
 
 /*
  * Only power cycles a sensor that worked before. A sensor that never answered
- * since boot is most likely not connected at all - switching its power off and
- * on again does not help, and it would interrupt the working sensor.
+ * is handled by the disable/re-probe logic in read_sensor().
  */
 void DhtReader::start_power_cycle( unsigned long now )
 {
   for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
   {
-    if( failures[i] < DHT_FAILURES_BEFORE_RESET )
+    if( disabled[i] || failures[i] < DHT_FAILURES_BEFORE_RESET || !ever_valid[i] )
     {
-      continue;
-    }
-
-    if( !ever_valid[i] )
-    {
-      LOG.warn( String( "sensor " ) + String( i ) + " never answered, check wiring "
-                "and the pullup - not power cycling" );
-      failures[i] = 0;
       continue;
     }
 

@@ -84,9 +84,9 @@ Serial console at 115200 baud:
 ./tools/serial_monitor.py --reset    # reboot and capture the boot log
 ```
 
-Log lines are `[LEVEL] message` on serial and are additionally sent as
-`ACTION=Log` once WiFi is connected (`DEBUG` is serial only by default, see
-`LOG_DEBUG_OVER_UDP` in `Sensor/SensorConfig.h`).
+Log lines are `[LEVEL] message` on serial and `INFO`/`WARN`/`ERROR` are
+additionally sent as `ACTION=Log` once WiFi is connected. `DEBUG` stays on the
+serial console unless `LOG_DEBUG_OVER_UDP` is enabled in `Sensor/SensorConfig.h`.
 
 ## Local listener (no broker needed)
 
@@ -148,9 +148,11 @@ reads in a row the firmware switches `PIN_DHT_POWER` off for
 `DHT_POWER_OFF_MS`, turns it back on, waits `DHT_POWER_ON_SETTLE_MS` and
 resumes sampling. The number of power cycles is part of the heartbeat log line.
 
-A sensor that never answered since boot is treated as "not connected": the
-firmware logs a wiring hint and does not power cycle, so a missing second
-sensor cannot interrupt a working one.
+A sensor that never answered since boot is treated as "not connected": after
+`DHT_NEVER_ANSWERED_READS` attempts it is disabled and only re-probed every
+`DHT_REPROBE_MS` (5 min), so an unwired second sensor neither interrupts the
+working one nor floods the log and the UDP link. A sensor that worked before is
+power cycled instead.
 
 ### Why the DHT22 is read by hand
 

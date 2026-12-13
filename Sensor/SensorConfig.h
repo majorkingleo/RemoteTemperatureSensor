@@ -51,6 +51,12 @@ constexpr unsigned long DHT_SENSOR_GAP_MS = 500;
 // Failed reads in a row before the sensor power is cycled
 constexpr unsigned DHT_FAILURES_BEFORE_RESET = 3;
 
+// A sensor that never answered is disabled after this many attempts and only
+// re-probed every DHT_REPROBE_MS, so a sensor that is not wired cannot flood
+// the log and the UDP link.
+constexpr unsigned DHT_NEVER_ANSWERED_READS = 4;
+constexpr unsigned long DHT_REPROBE_MS = 300000;
+
 // How long the sensor stays powered off during a reset
 constexpr unsigned long DHT_POWER_OFF_MS = 2000;
 
@@ -73,7 +79,9 @@ constexpr bool SEND_HEARTBEAT = true;
 // Serial console baud rate
 constexpr unsigned long SERIAL_BAUD = 115200;
 
-// Encode DEBUG messages over UDP as well (WARN/ERROR are always sent)
-constexpr bool LOG_DEBUG_OVER_UDP = true;
+// Encode DEBUG messages over UDP as well. Off by default: DEBUG lines explain
+// what the device does right now and are only useful on the serial console,
+// while INFO/WARN/ERROR carry the operational state and are always sent.
+constexpr bool LOG_DEBUG_OVER_UDP = false;
 
 #endif

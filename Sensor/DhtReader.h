@@ -74,6 +74,14 @@ protected:
   unsigned failures[MAX_SENSORS] = {};
   bool ever_valid[MAX_SENSORS] = {};
 
+  // a sensor that never answered is not retried every cycle: try
+  // DHT_NEVER_ANSWERED_READS times, then wait DHT_REPROBE_MS before the next
+  // attempt. Without this a sensor that is simply not wired floods the log and
+  // the UDP link forever.
+  unsigned never_answered[MAX_SENSORS] = {};
+  bool disabled[MAX_SENSORS] = {};
+  unsigned long reprobe_after[MAX_SENSORS] = {};
+
   State state = State::SETTLE;
   unsigned next_sensor = 0;
   unsigned long deadline = 0;
