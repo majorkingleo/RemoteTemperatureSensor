@@ -483,12 +483,13 @@ String ConfigServer::render_state() const
         state = badge( "ok", "ok" );
         temp = "<span class=\"big\">" + String( r.temp_celsius, 1 ) + "</span> &deg;C";
         hum = "<span class=\"big\">" + String( r.humidity, 1 ) + "</span> %";
-        detail = "age " + String( ( millis() - r.updated_at ) / 1000 ) + " s";
+        detail = "age " + String( ( millis() - r.updated_at ) / 1000 ) + " s, " +
+                 DhtReader::describe( r );
       }
       else
       {
         state = badge( "no reading", "bad" );
-        detail = DhtReader::result_name( r.last_result );
+        detail = DhtReader::describe( r );
       }
     }
 
@@ -657,7 +658,12 @@ String ConfigServer::render_json() const
 
     out += ",\"result\":\"";
     out += DhtReader::result_name( r.last_result );
-    out += "\"}";
+    out += "\",\"detail\":\"";
+    out += DhtReader::describe( r );
+    out += "\",\"response_us\":" + String( r.last_response_us );
+    out += ",\"min_margin_us\":" + String( r.last_min_margin_us );
+    out += ",\"failed_bit\":" + String( r.last_failed_bit );
+    out += "}";
   }
 
   out += "],\"targets\":[";

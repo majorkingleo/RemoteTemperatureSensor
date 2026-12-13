@@ -204,6 +204,31 @@ A sensor that never answered since boot is treated as "not connected": after
 working one nor floods the log and the UDP link. A sensor that worked before is
 power cycled instead.
 
+### Diagnosing a failing read
+
+The first failure of a run logs the plain reason, every retry adds the measured
+timings, so it is visible whether the sensor is missing, the line is marginal or
+the data is corrupted:
+
+```
+sensor 1 read failed (1/4): no response (check wiring and the 4.7-10 kOhm pullup)
+sensor 1 read failed (2/4): no response, line stayed high for 301 us after the start signal
+sensor 0 read failed (2/4): checksum mismatch got 0x2A expected 0x3C, bit timing margin 3 us
+sensor 0 read failed (3/4): timeout in the middle of the transfer at bit 17 (bit high pulse), 17 bits received, 151 us
+sensor 0 read failed (2/4): response pulses too long, response high pulse was longer than 150 us (weak pullup, long wire?)
+```
+
+| Field | Meaning |
+|-------|---------|
+| `line stayed high for N us` | the sensor never answered at all |
+| `response ... pulse` | it answered, but the start/response pulses are too long |
+| `at bit N (<phase>)` | the transfer broke off; `bit high/low pulse` says which half |
+| `bit timing margin N us` | closest a bit came to the 0/1 threshold - small means smeared pulses (weak pullup, long/loose wire, capacitance) |
+| `checksum mismatch got/expected` | 40 bits arrived but corrupted |
+
+The same text, plus `response_us`, `min_margin_us` and `failed_bit`, is shown on
+the status page column *detail* and in `/status`.
+
 ### Why the DHT22 is read by hand
 
 The Adafruit DHT library uses a cycle counter timeout calibrated for AVR. On an

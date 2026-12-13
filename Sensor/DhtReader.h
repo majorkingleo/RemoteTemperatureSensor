@@ -50,10 +50,22 @@ public:
     unsigned long updated_at = 0;
 
     Result last_result = Result::NO_RESPONSE;
-    unsigned last_failed_bit = 0;
+
+    // --- diagnostics of the last transaction, filled in by read_raw() -------
+    unsigned last_failed_bit = 0;      // bit index the transfer stopped at
+    unsigned last_bits_received = 0;   // bits that were decoded before that
+    unsigned long last_response_us = 0; // time the sensor needed to answer
+    unsigned long last_pulse_us = 0;   // length of the pulse that timed out
+    unsigned long last_min_margin_us = 0; // closest bit came this near the
+                                          // 0/1 threshold, small = marginal
+    const char *last_phase = "";       // which phase failed
+    uint8_t last_data[5] = {};
     uint8_t last_checksum_got = 0;
     uint8_t last_checksum_calc = 0;
   };
+
+  // one line description of the last transaction, with the timings
+  static String describe( const Reading & reading );
 
   static const char *result_name( Result result );
 

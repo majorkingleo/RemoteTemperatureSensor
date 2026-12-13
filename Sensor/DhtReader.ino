@@ -64,6 +64,52 @@ const char *DhtReader::result_name( Result result )
   return "unknown";
 }
 
+/*
+ * Human readable summary of the last transaction. Used for the retry warnings
+ * and on the status page, so a wiring vs timing problem can be told apart
+ * without a logic analyser.
+ */
+String DhtReader::describe( const Reading & r )
+{
+  String out = result_name( r.last_result );
+
+  switch( r.last_result )
+  {
+    case Result::OK:
+      out = String( "responded after " ) + String( r.last_response_us ) + " us, "
+            "bit timing margin " + String( r.last_min_margin_us ) + " us";
+      break;
+
+    case Result::LINE_STUCK_LOW:
+      out += ": check the sensor power and the data line";
+      break;
+
+    case Result::NO_RESPONSE:
+      out += String( ", line stayed high for " ) + String( r.last_pulse_us ) +
+             " us after the start signal";
+      break;
+
+    case Result::RESPONSE_TIMEOUT:
+      out += String( ", " ) + r.last_phase + " was longer than " +
+             String( r.last_pulse_us ) + " us (weak pullup, long wire?)";
+      break;
+
+    case Result::BIT_TIMEOUT:
+      out += String( " at bit " ) + String( r.last_failed_bit ) +
+             " (" + r.last_phase + "), " + String( r.last_bits_received ) +
+             " bits received, " + String( r.last_pulse_us ) + " us";
+      break;
+
+    case Result::CHECKSUM:
+      out += String( " got 0x" ) + String( r.last_checksum_got, HEX ) +
+             " expected 0x" + String( r.last_checksum_calc, HEX ) +
+             ", bit timing margin " + String( r.last_min_margin_us ) + " us";
+      break;
+  }
+
+  return out;
+}
+
 void DhtReader::begin()
 {
   pinMode( PIN_DHT_POWER, OUTPUT );
@@ -193,30 +239,19 @@ void DhtReader::read_sensor( unsigned sensor, unsigned long now )
       never_answered[sensor]++;
     }
 
-    String detail = result_name( r.last_result );
+    const String head = String( "sensor " ) + String( sensor ) + " read failed (" +
+                        String( failures[sensor] ) + "/" +
+                        String( DHT_FAILURES_BEFORE_RESET ) + "): ";
 
-    if( r.last_result == Result::BIT_TIMEOUT )
+    // attempt 1 only gets the plain reason (a single glitch is not worth a
+    // wall of numbers), every retry adds the timings so the cause is visible
+    if( failures[sensor] == 1 )
     {
-      detail += " at bit " + String( r.last_failed_bit );
-    }
-    else if( r.last_result == Result::CHECKSUM )
-    {
-      detail += String( " got 0x" ) + String( r.last_checksum_got, HEX ) +
-                " expected 0x" + String( r.last_checksum_calc, HEX );
-    }
-
-    // only the first failure of a run and the one that triggers the power
-    // cycle go out as a warning, the ones in between stay on the console
-    if( failures[sensor] == 1 || failures[sensor] >= DHT_FAILURES_BEFORE_RESET )
-    {
-      LOG.warn( String( "sensor " ) + String( sensor ) + " read failed (" +
-                String( failures[sensor] ) + "/" + String( DHT_FAILURES_BEFORE_RESET ) +
-                "): " + detail );
+      LOG.warn( head + result_name( r.last_result ) );
     }
     else
     {
-      LOG.debug( String( "sensor " ) + String( sensor ) + " read failed (" +
-                 String( failures[sensor] ) + "): " + detail );
+      LOG.warn( head + describe( r ) );
     }
 
     if( !ever_valid[sensor] && never_answered[sensor] >= DHT_NEVER_ANSWERED_READS )
@@ -315,22 +350,47 @@ DhtReader::Result DhtReader::read_raw( unsigned pin, Reading &reading )
 
     // the sensor answers with ~80 us low, then ~80 us high. A missing sensor
     // never pulls the line low and ends up in NO_RESPONSE.
+    unsigned long phase_start = micros();
+
     if( !wait_while( pin, 1, DHT_RESPONSE_TIMEOUT_US ) )
     {
+      reading.last_phase = "response wait";
+      reading.last_pulse_us = micros() - phase_start;
       result = Result::NO_RESPONSE;
     }
-    else if( !wait_while( pin, 0, DHT_PULSE_TIMEOUT_US ) ||
-             !wait_while( pin, 1, DHT_PULSE_TIMEOUT_US ) )
+    else
     {
-      result = Result::RESPONSE_TIMEOUT;
+      reading.last_response_us = micros() - phase_start;
+
+      phase_start = micros();
+      const bool low_ok = wait_while( pin, 0, DHT_PULSE_TIMEOUT_US );
+      const unsigned long low_us = micros() - phase_start;
+
+      phase_start = micros();
+      const bool high_ok = low_ok && wait_while( pin, 1, DHT_PULSE_TIMEOUT_US );
+      const unsigned long high_us_response = micros() - phase_start;
+
+      if( !low_ok || !high_ok )
+      {
+        reading.last_phase = low_ok ? "response high pulse" : "response low pulse";
+        reading.last_pulse_us = low_ok ? high_us_response : low_us;
+        result = Result::RESPONSE_TIMEOUT;
+      }
     }
+
+    unsigned long min_margin = 0xFFFFFFFFul;
 
     for( unsigned i = 0; i < 40 && result == Result::OK; i++ )
     {
+      phase_start = micros();
+
       if( !wait_while( pin, 0, DHT_PULSE_TIMEOUT_US ) )
       {
-        result = Result::BIT_TIMEOUT;
+        reading.last_phase = "bit low pulse";
+        reading.last_pulse_us = micros() - phase_start;
         reading.last_failed_bit = i;
+        reading.last_bits_received = i;
+        result = Result::BIT_TIMEOUT;
         break;
       }
 
@@ -338,12 +398,25 @@ DhtReader::Result DhtReader::read_raw( unsigned pin, Reading &reading )
 
       if( !wait_while( pin, 1, DHT_PULSE_TIMEOUT_US ) )
       {
-        result = Result::BIT_TIMEOUT;
+        reading.last_phase = "bit high pulse";
+        reading.last_pulse_us = micros() - high_start;
         reading.last_failed_bit = i;
+        reading.last_bits_received = i;
+        result = Result::BIT_TIMEOUT;
         break;
       }
 
       const unsigned long high_us = micros() - high_start;
+
+      // how close was this bit to the 0/1 threshold? a small margin means the
+      // pulses are smeared (weak pullup, long wire, capacitance)
+      const long margin = (long)high_us - (long)DHT_ONE_THRESHOLD_US;
+      const unsigned long abs_margin = margin < 0 ? -margin : margin;
+
+      if( abs_margin < min_margin )
+      {
+        min_margin = abs_margin;
+      }
 
       data[i / 8] <<= 1;
 
@@ -352,6 +425,16 @@ DhtReader::Result DhtReader::read_raw( unsigned pin, Reading &reading )
         data[i / 8] |= 1;
       }
     }
+
+    if( min_margin != 0xFFFFFFFFul )
+    {
+      reading.last_min_margin_us = min_margin;
+    }
+  }
+
+  for( unsigned i = 0; i < 5; i++ )
+  {
+    reading.last_data[i] = data[i];
   }
 
   if( result != Result::OK )
