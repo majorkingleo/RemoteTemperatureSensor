@@ -1,0 +1,66 @@
+#ifndef SENSOR_CONFIG_H
+#define SENSOR_CONFIG_H
+
+/*
+ * Compile time configuration for the RemoteTemperatureSensor.
+ *
+ * Pin assignment: see docs/pinning.md
+ * Protocol:       see docs/plan.md
+ */
+
+// ---------------------------------------------------------------- GPIO pins
+
+// NeoPixel data line (RMT capable)
+constexpr unsigned PIN_NEOPIXEL = 32;
+
+// Optional plain single color LED
+constexpr unsigned PIN_LED = 33;
+
+// DHT22 data lines, one per sensor
+constexpr unsigned PIN_DHT22_0 = 4;
+constexpr unsigned PIN_DHT22_1 = 22;
+
+// DHT22 power reset line (MOSFET/relay low side switch).
+// HIGH = sensor powered on, LOW = sensor powered off.
+constexpr unsigned PIN_DHT_POWER = 16;
+
+// ----------------------------------------------------------------- sensors
+
+// Number of DHT22 sensors actually wired: 1 or 2
+constexpr unsigned SENSOR_COUNT = 2;
+
+// DHT22 needs at least 2 s between two samples
+constexpr unsigned long DHT_SAMPLE_INTERVAL_MS = 2500;
+
+// Start of the next sensor read after the previous one finished
+constexpr unsigned long DHT_SENSOR_GAP_MS = 500;
+
+// Failed reads in a row before the sensor power is cycled
+constexpr unsigned DHT_FAILURES_BEFORE_RESET = 3;
+
+// How long the sensor stays powered off during a reset
+constexpr unsigned long DHT_POWER_OFF_MS = 2000;
+
+// Time the sensor needs after power on before it can be read
+constexpr unsigned long DHT_POWER_ON_SETTLE_MS = 2000;
+
+// --------------------------------------------------------------- networking
+
+// UDP port of the server (same as the UselessPope-Broker ButtonListener)
+constexpr unsigned UDP_PORT = 22000;
+
+// Broadcast the sensor values and log lines every N milliseconds
+constexpr unsigned long SEND_INTERVAL_MS = 30000;
+
+// Send a Log heartbeat line together with the sensor values
+constexpr bool SEND_HEARTBEAT = true;
+
+// ------------------------------------------------------------------ logging
+
+// Serial console baud rate
+constexpr unsigned long SERIAL_BAUD = 115200;
+
+// Encode DEBUG messages over UDP as well (WARN/ERROR are always sent)
+constexpr bool LOG_DEBUG_OVER_UDP = false;
+
+#endif
