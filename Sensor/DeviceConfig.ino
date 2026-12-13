@@ -3,6 +3,16 @@
 #include <IPAddress.h>
 
 #include "Logger.h"
+#include "SensorConfig.h"
+#include "secrets.h"
+
+#ifndef SENSOR_SECRETS_VERSION
+#error "Sensor/secrets.h is outdated: copy Sensor/secrets.h.example over it"
+#endif
+
+#if SENSOR_SECRETS_VERSION < 3
+#error "Sensor/secrets.h is outdated (missing SENSOR_NAME): copy Sensor/secrets.h.example over it"
+#endif
 
 namespace
 {
@@ -25,14 +35,28 @@ void DeviceConfig::begin()
 
   load();
 
-  LOG.info( String( "config: " ) + String( wlan_count() ) + " wlan(s), " +
-            String( target_count() ) + " target(s) from NVS" );
+  String sensors;
+
+  for( unsigned i = 0; i < SENSOR_COUNT; i++ )
+  {
+    sensors += sensor_enabled( i ) ? "1" : "0";
+  }
+
+  LOG.info( String( "config: name='" ) + effective_name( "?" ) + "', " +
+            String( wlan_count() ) + " wlan(s), " + String( target_count() ) +
+            " target(s), sensors=" + sensors + " from NVS" );
 }
 
 void DeviceConfig::load()
 {
   wlans.clear();
   targets.clear();
+
+  device_name = prefs.getString( "name", "" );
+
+  const unsigned default_mask = ( 1u << SENSOR_COUNT ) - 1;
+  sensor_mask = prefs.getUInt( "sensor_mask", default_mask );
+  sensor_mask_set = prefs.isKey( "sensor_mask" );
 
   const unsigned wlan_total = prefs.getUInt( "wlan_count", 0 );
 
@@ -106,6 +130,95 @@ void DeviceConfig::save_targets()
   {
     prefs.remove( target_key( i ).c_str() );
   }
+}
+
+void DeviceConfig::set_name( const String & name )
+{
+  String clean;
+
+  for( unsigned i = 0; i < name.length() && clean.length() < SENSOR_NAME_LENGTH; i++ )
+  {
+    const char c = name[i];
+
+    // ';' and '=' separate the KEY=VALUE fields of the UDP protocol
+    if( c == ';' || c == '=' || c == '\n' || c == '\r' )
+    {
+      continue;
+    }
+
+    clean += c;
+  }
+
+  device_name = clean;
+
+  if( available )
+  {
+    prefs.putString( "name", device_name );
+  }
+}
+
+String DeviceConfig::effective_name( const String & mac_fallback ) const
+{
+  if( !device_name.isEmpty() )
+  {
+    return device_name;
+  }
+
+  const String compiled = SENSOR_NAME;
+
+  if( !compiled.isEmpty() )
+  {
+    return compiled;
+  }
+
+  return mac_fallback;
+}
+
+bool DeviceConfig::sensor_enabled( unsigned index ) const
+{
+  if( index >= SENSOR_COUNT )
+  {
+    return false;
+  }
+
+  if( !sensor_mask_set )
+  {
+    return true;
+  }
+
+  return ( sensor_mask & ( 1u << index ) ) != 0;
+}
+
+void DeviceConfig::set_sensor_enabled( unsigned index, bool enabled )
+{
+  if( index >= SENSOR_COUNT )
+  {
+    return;
+  }
+
+  const unsigned bit = 1u << index;
+
+  if( enabled )
+  {
+    sensor_mask |= bit;
+  }
+  else
+  {
+    sensor_mask &= ~bit;
+  }
+
+  sensor_mask_set = true;
+  save_sensors();
+}
+
+void DeviceConfig::save_sensors()
+{
+  if( !available )
+  {
+    return;
+  }
+
+  prefs.putUInt( "sensor_mask", sensor_mask );
 }
 
 int DeviceConfig::find_wlan( const String & ssid ) const

@@ -75,6 +75,7 @@ String SendAction::begin_message( const String & action )
 
   message += "TIME=" + String( millis() );
   message += ";SEQ=" + String( count++ );
+  message += ";NAME=" + ( device_name.isEmpty() ? macAddress : device_name );
   message += ";MAC=" + macAddress;
   message += ";IP=" + localIP;
   message += ";ACTION=" + action;

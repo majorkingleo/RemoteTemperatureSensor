@@ -61,10 +61,11 @@ Every datagram is one line of `;` separated `KEY=VALUE` pairs on **UDP port
 22000**:
 
 ```
-TIME=650922;SEQ=161;MAC=D8:BC:38:FA:EF:20;IP=192.168.1.137;ACTION=SensorReading;SENSOR=0;TEMP=21.30;HUM=45.60;VALID=1
-TIME=650922;SEQ=162;MAC=D8:BC:38:FA:EF:20;IP=192.168.1.137;ACTION=Log;LEVEL=INFO;MSG=alive uptime=650 rssi=-58 power_cycles=0
+TIME=650922;SEQ=161;NAME=balcony;MAC=D8:BC:38:FA:EF:20;IP=192.168.1.137;ACTION=SensorReading;SENSOR=0;TEMP=21.30;HUM=45.60;VALID=1
+TIME=650922;SEQ=162;NAME=balcony;MAC=D8:BC:38:FA:EF:20;IP=192.168.1.137;ACTION=Log;LEVEL=INFO;MSG=alive name=balcony uptime=650 rssi=-58 power_cycles=0
 ```
 
+- `NAME` is the configurable device name (see [Web configuration](#web-configuration)).
 - `TIME` is the uptime in milliseconds, the server timestamps on receipt.
 - One `SensorReading` is sent per valid sensor every `SEND_INTERVAL_MS`
   (default 10 s), plus a `Log` heartbeat with uptime, RSSI, the UDP target
@@ -102,6 +103,10 @@ The device serves a status page and accepts configuration over HTTP on port 80:
 ```
 http://192.168.1.166/
 
+http://192.168.1.166/config?SetName=balcony
+http://192.168.1.166/config?EnableSensor=0
+http://192.168.1.166/config?DisableSensor=1
+
 http://192.168.1.166/config?AddTargetIP=192.168.1.19
 http://192.168.1.166/config?DelTargetIP=192.168.1.19
 http://192.168.1.166/config?AddWlanSsid=MyWiFi&AddWlanPass=secret
@@ -111,6 +116,12 @@ http://192.168.1.166/config?DelWlan=MyWiFi
 curl -s http://192.168.1.166/status | python3 -m json.tool
 ```
 
+- The **device name** is sent as `NAME=` in every datagram. Precedence: name set
+  over HTTP, then `SENSOR_NAME` from `secrets.h`, then the MAC address.
+- **Sensors can be enabled/disabled** at runtime. `SENSOR_COUNT` in
+  `SensorConfig.h` is the compile time maximum; a disabled sensor is not read at
+  all, so it produces no warnings and does not paint the LED magenta. This
+  replaces recompiling with `SENSOR_COUNT = 1`.
 - Runtime entries are stored in NVS (`Preferences`, namespace `sensor`) and
   survive a reboot; max 8 WLANs and 8 targets.
 - Entries from `Sensor/secrets.h` are compile time and read-only, they show up
@@ -174,7 +185,10 @@ const char *const SERVER_TARGETS[] = {
 };
 ```
 
-If only one DHT22 is wired, set `SENSOR_COUNT = 1` in `SensorConfig.h`.
+If only one DHT22 is wired you do not need to recompile: disable the missing one
+over HTTP (`/config?DisableSensor=1`), it is stored in NVS. `SENSOR_COUNT` in
+`SensorConfig.h` only sets how many sensors the firmware knows about, and
+`SENSOR_LABELS` gives them a label for the status page.
 
 ## Sensor lockup recovery
 

@@ -14,6 +14,8 @@
  * merged with this list when connecting or sending.
  *
  * NVS keys:
+ *   name                       device name, empty = compile time default
+ *   sensor_mask                bitmask of the enabled DHT22 sensors
  *   wlan_count, wlan_ssid_<n>, wlan_pass_<n>
  *   target_count, target_ip_<n>
  *
@@ -41,12 +43,29 @@ protected:
   std::vector<Wlan> wlans;
   std::vector<String> targets;
 
+  String device_name;
+  unsigned sensor_mask = 0;
+  bool sensor_mask_set = false;
+
 public:
   DeviceConfig() = default;
 
   void begin();
 
   bool is_available() const { return available; }
+
+  // -------------------------------------------------------------- device name
+  // runtime name, empty when the compile time default from secrets.h applies
+  const String &name() const { return device_name; }
+  void set_name( const String & name );
+
+  // compile time default first, the stored name second, the MAC as last resort
+  String effective_name( const String & mac_fallback ) const;
+
+  // ---------------------------------------------------------------- sensors
+  // bitmask of the DHT22 sensors that are physically present
+  bool sensor_enabled( unsigned index ) const;
+  void set_sensor_enabled( unsigned index, bool enabled );
 
   unsigned wlan_count() const { return wlans.size(); }
   const Wlan &wlan( unsigned index ) const { return wlans[index]; }
@@ -70,6 +89,7 @@ protected:
   void load();
   void save_wlans();
   void save_targets();
+  void save_sensors();
 };
 
 #endif

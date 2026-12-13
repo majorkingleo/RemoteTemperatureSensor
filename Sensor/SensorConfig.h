@@ -26,8 +26,17 @@ constexpr unsigned PIN_DHT_POWER = 16;
 
 // ----------------------------------------------------------------- sensors
 
-// Number of DHT22 sensors actually wired: 1 or 2
+// Number of DHT22 sensors the firmware knows about (hardware maximum).
+// Which of them are actually present is a runtime setting: every sensor can be
+// enabled/disabled over HTTP (persisted in NVS), so a missing sensor does not
+// need a recompile.
 constexpr unsigned SENSOR_COUNT = 2;
+
+// Maximum length of the device name that is sent with every datagram
+constexpr unsigned SENSOR_NAME_LENGTH = 32;
+
+// Human readable label per sensor index, shown on the status page
+constexpr const char *SENSOR_LABELS[SENSOR_COUNT] = { "inside", "outside" };
 
 // DHT22 needs at least 2 s between two samples
 constexpr unsigned long DHT_SAMPLE_INTERVAL_MS = 2500;

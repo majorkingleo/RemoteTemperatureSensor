@@ -27,6 +27,8 @@ private:
 
   std::set<IPAddress> server_ips{};
 
+  String device_name;
+
   unsigned long count = 0;
   unsigned long failed = 0;
   unsigned long sent_ok = 0;
@@ -36,6 +38,10 @@ public:
   SendAction();
 
   void add_server_ip( const IPAddress & address );
+
+  // name sent as NAME=... in every datagram, sanitized for the protocol
+  void set_name( const String & name ) { device_name = name; }
+  const String &name() const { return device_name; }
   void remove_server_ip( const IPAddress & address );
 
   const std::set<IPAddress> & targets() const { return server_ips; }

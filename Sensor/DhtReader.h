@@ -71,6 +71,7 @@ protected:
   };
 
   Reading readings[MAX_SENSORS];
+  bool enabled[MAX_SENSORS] = {};
   unsigned failures[MAX_SENSORS] = {};
   bool ever_valid[MAX_SENSORS] = {};
 
@@ -94,8 +95,14 @@ public:
   void begin();
   void run();
 
+  // compile time number of sensors (index range), not all of them have to be
+  // present: see enabled()
   unsigned sensor_count() const { return SENSOR_COUNT; }
   unsigned sensor_pin( unsigned sensor ) const { return SENSOR_PINS[sensor]; }
+
+  bool is_enabled( unsigned sensor ) const;
+  void set_enabled( unsigned sensor, bool enabled );
+  bool any_enabled() const;
 
   const Reading &reading( unsigned sensor ) const { return readings[sensor]; }
 

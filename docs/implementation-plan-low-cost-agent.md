@@ -213,6 +213,9 @@ GET /config    303 redirect back to /
 ### 3.3 Config commands (final set)
 
 ```
+SetName=<name>              # device name, sent as NAME= in every datagram
+EnableSensor=<n>            # DHT22 n is present
+DisableSensor=<n>           # DHT22 n is not present
 AddTargetIP=<ip>            # add explicit UDP target (unicast, IP only)
 DelTargetIP=<ip>            # remove a runtime target
 AddWlanSsid=<ssid>&AddWlanPass=<pass>
@@ -220,12 +223,16 @@ AddWlan=<ssid>|<password>   # same, for scripts (url encode the '|')
 DelWlan=<ssid>              # remove a runtime wlan
 ```
 
-No interval/port config, no sensor count config.
+No interval/port config. `SENSOR_COUNT` stays the compile time maximum; which
+sensors are present is a runtime flag (`sensor_mask`), so an absent sensor needs
+no recompile and produces no warnings.
 
 ### 3.4 Persistence (NVS)
 
 Namespace `"sensor"`:
 
+- `name` (empty = compile time default from `secrets.h`, then MAC)
+- `sensor_mask` (bit per DHT22; unset = all compile time sensors enabled)
 - `target_count`, `target_ip_<n>` (max 8)
 - `wlan_count`, `wlan_ssid_<n>`, `wlan_pass_<n>` (max 8)
 

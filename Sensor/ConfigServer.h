@@ -19,6 +19,8 @@
  *
  * The config actions are simple GET parameters, so curl/wget can drive them:
  *
+ *   /config?SetName=balcony
+ *   /config?EnableSensor=0        /config?DisableSensor=1
  *   /config?AddTargetIP=192.168.1.10
  *   /config?DelTargetIP=192.168.1.10
  *   /config?AddWlanSsid=MyWiFi&AddWlanPass=secret
@@ -70,6 +72,11 @@ protected:
   String add_target( const String & ip );
   String del_wlan( const String & ssid );
   String del_target( const String & ip );
+  String set_name( const String & name );
+  String set_sensor( unsigned sensor, bool enabled );
+
+  String badge( const String & text, const char *kind ) const;
+  String sensor_controls( unsigned sensor ) const;
 };
 
 #endif

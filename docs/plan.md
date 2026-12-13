@@ -49,17 +49,25 @@ with its own DB layer and deployment target. Mixing both toolchains in one
 repository would make the build and deployment more complicated. The broker
 already exists and is reusable, so extend it instead of duplicating it.
 
-## Message format for the sensor
+## Message format for the sensor (implemented)
 
-Proposed message (same `KEY=VALUE;...` style):
+Implemented message, same `KEY=VALUE;...` style (`NAME` was inserted after
+`SEQ` so a server can identify a device without knowing its MAC):
 
 ```
-TIME=<millis>;SEQ=<n>;MAC=<mac>;IP=<ip>;ACTION=SensorReading;SENSOR=<0|1>;TEMP=<°C>;HUM=<%>;VALID=<0|1>
+TIME=<millis>;SEQ=<n>;NAME=<name>;MAC=<mac>;IP=<ip>;ACTION=SensorReading;SENSOR=<0|1>;TEMP=<°C>;HUM=<%>;VALID=<0|1>
+TIME=<millis>;SEQ=<n>;NAME=<name>;MAC=<mac>;IP=<ip>;ACTION=Log;LEVEL=<LEVEL>;MSG=<text>
 ```
 
+- `NAME` is configurable (`/config?SetName=`, stored in NVS). Order of
+  precedence: stored name, `SENSOR_NAME` from `secrets.h`, then the MAC address.
+  `;` and `=` are stripped so the name cannot break the protocol.
 - `TIME` is uptime in `millis()` (relative). The broker should timestamp on
   receipt, or the ESP32 gets NTP and sends a real timestamp.
 - `VALID` marks a failed DHT22 checksum/read so the server can store or drop it.
+  In practice only valid readings are sent; a failure is reported as a `Log`
+  warning instead.
+- `SENSOR` is the sensor index (0/1), independent of the device name.
 - Add `DEWPOINT` optionally (broker or firmware can compute it; the
   DewPointVentilation project already has the Magnus formula).
 
@@ -204,6 +212,11 @@ Currently implemented endpoints:
 Config actions (all `GET`, so `curl`/`wget` and browser forms both work):
 
 ```
+/config?SetName=balcony
+
+/config?EnableSensor=0
+/config?DisableSensor=1
+
 /config?AddTargetIP=192.168.1.10
 /config?DelTargetIP=192.168.1.10
 /config?AddWlanSsid=MyWiFi&AddWlanPass=secret
@@ -211,9 +224,12 @@ Config actions (all `GET`, so `curl`/`wget` and browser forms both work):
 /config?DelWlan=MyWiFi
 ```
 
-Scope kept deliberately small: add and remove explicit UDP targets (IP only, no
-port, no interval) and add/remove WLAN credentials. Remove exists because a
-typo would otherwise occupy a slot forever.
+Scope kept deliberately small: a device name, enabling/disabling the DHT22
+sensors, and add/remove for explicit UDP targets (IP only, no port, no
+interval) and WLAN credentials. Remove exists because a typo would otherwise
+occupy a slot forever. `SENSOR_COUNT` is the compile time maximum; which
+sensors are actually present is a runtime flag, so a missing sensor needs no
+recompile and produces no warnings.
 
 Behaviour:
 

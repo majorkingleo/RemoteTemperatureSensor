@@ -109,6 +109,7 @@ bool connect_wifi()
 void start_send_action()
 {
   send_action.emplace();
+  send_action->set_name( device_config.effective_name( WiFi.macAddress() ) );
 
   for( unsigned i = 0; i < device_config.target_count(); i++ )
   {
@@ -151,6 +152,11 @@ void send_pending_readings()
 
   for( unsigned i = 0; i < dht.sensor_count(); i++ )
   {
+    if( !dht.is_enabled( i ) )
+    {
+      continue;
+    }
+
     const DhtReader::Reading &r = dht.reading( i );
 
     // an invalid reading is reported as a Log warning by the DhtReader, there
@@ -174,7 +180,8 @@ void send_pending_readings()
   }
 
   const String heartbeat =
-    String( "alive uptime=" ) + String( millis() / 1000 ) +
+    String( "alive name=" ) + send_action->name() +
+    " uptime=" + String( millis() / 1000 ) +
     " rssi=" + String( WiFi.RSSI() ) +
     " targets=" + String( send_action->target_count() ) +
     " power_cycles=" + String( dht.get_power_cycles() ) +
@@ -223,6 +230,12 @@ void setup()
   // runtime config has to be loaded before connecting: it may contain the only
   // reachable network
   device_config.begin();
+
+  // a sensor the operator declared as not present is not read at all
+  for( unsigned i = 0; i < dht.sensor_count(); i++ )
+  {
+    dht.set_enabled( i, device_config.sensor_enabled( i ) );
+  }
 
   status_led.set_state( StatusLed::State::WIFI_CONNECTING );
 

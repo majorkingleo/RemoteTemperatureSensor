@@ -71,6 +71,7 @@ void DhtReader::begin()
 
   for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
   {
+    enabled[i] = true;
     pinMode( SENSOR_PINS[i], INPUT_PULLUP );
 
     LOG.info( String( "DHT22 " ) + String( i ) + " on GPIO" + String( SENSOR_PINS[i] ) );
@@ -88,6 +89,11 @@ void DhtReader::begin()
  */
 void DhtReader::run()
 {
+  if( !any_enabled() )
+  {
+    return;
+  }
+
   const unsigned long now = millis();
 
   switch( state )
@@ -103,6 +109,11 @@ void DhtReader::run()
       return;
 
     case State::READ_NEXT:
+      while( next_sensor < SENSOR_COUNT && next_sensor < MAX_SENSORS && !enabled[next_sensor] )
+      {
+        next_sensor++;
+      }
+
       if( next_sensor >= SENSOR_COUNT || next_sensor >= MAX_SENSORS )
       {
         state = State::CYCLE_WAIT;
@@ -242,7 +253,7 @@ void DhtReader::start_power_cycle( unsigned long now )
 {
   for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
   {
-    if( disabled[i] || failures[i] < DHT_FAILURES_BEFORE_RESET || !ever_valid[i] )
+    if( !enabled[i] || disabled[i] || failures[i] < DHT_FAILURES_BEFORE_RESET || !ever_valid[i] )
     {
       continue;
     }
@@ -376,7 +387,7 @@ bool DhtReader::has_valid_reading() const
 {
   for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
   {
-    if( readings[i].valid )
+    if( enabled[i] && readings[i].valid )
     {
       return true;
     }
@@ -385,7 +396,77 @@ bool DhtReader::has_valid_reading() const
   return false;
 }
 
+/*
+ * Only an enabled sensor without a reading is an error: a sensor the operator
+ * declared as not present must not paint the LED magenta.
+ */
 bool DhtReader::sensor_error() const
 {
+  if( !any_enabled() )
+  {
+    return false;
+  }
+
   return !has_valid_reading();
+}
+
+bool DhtReader::is_enabled( unsigned sensor ) const
+{
+  if( sensor >= SENSOR_COUNT || sensor >= MAX_SENSORS )
+  {
+    return false;
+  }
+
+  return enabled[sensor];
+}
+
+bool DhtReader::any_enabled() const
+{
+  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  {
+    if( enabled[i] )
+    {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/*
+ * Enabling or disabling restarts the sensor from a clean state, so a sensor
+ * that was just switched on is read in the next cycle without waiting for the
+ * disable/re-probe backoff.
+ */
+void DhtReader::set_enabled( unsigned sensor, bool on )
+{
+  if( sensor >= SENSOR_COUNT || sensor >= MAX_SENSORS )
+  {
+    return;
+  }
+
+  if( enabled[sensor] == on )
+  {
+    return;
+  }
+
+  enabled[sensor] = on;
+
+  failures[sensor] = 0;
+  never_answered[sensor] = 0;
+  disabled[sensor] = false;
+  reprobe_after[sensor] = 0;
+
+  readings[sensor].valid = false;
+  readings[sensor].last_result = Result::NO_RESPONSE;
+
+  LOG.info( String( "sensor " ) + String( sensor ) +
+            ( on ? " enabled" : " disabled" ) );
+
+  if( on )
+  {
+    // read it right away instead of waiting for the current cycle to end
+    next_sensor = sensor;
+    state = State::READ_NEXT;
+  }
 }
