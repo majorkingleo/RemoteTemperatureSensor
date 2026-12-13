@@ -111,7 +111,12 @@ void send_pending_readings()
       continue;
     }
 
-    send_action->send_sensor_reading( i, r.temp_celsius, r.humidity, r.valid );
+    const bool ok = send_action->send_sensor_reading( i, r.temp_celsius, r.humidity, r.valid );
+
+    LOG.debug( String( "sent reading sensor=" ) + String( i ) +
+               " temp=" + String( r.temp_celsius, 2 ) +
+               " hum=" + String( r.humidity, 2 ) +
+               ( ok ? "" : " FAILED" ) );
   }
 
   if( !SEND_HEARTBEAT )
@@ -122,6 +127,7 @@ void send_pending_readings()
   send_action->send_log( "INFO",
     String( "alive uptime=" ) + String( millis() / 1000 ) +
     " rssi=" + String( WiFi.RSSI() ) +
+    " targets=" + String( send_action->target_count() ) +
     " power_cycles=" + String( dht.get_power_cycles() ) );
 }
 
@@ -172,7 +178,10 @@ void setup()
     } );
 
     LOG.info( "server targets ready" );
-    next_send = millis() + SEND_INTERVAL_MS;
+
+    // send the first message right away: waiting a full interval makes a
+    // broken target list look like a reboot loop before the first datagram
+    next_send = millis();
 
     status_led.set_state( StatusLed::State::WIFI_CONNECTED );
   }
@@ -203,7 +212,7 @@ void loop()
       } );
 
       LOG.info( "wifi connected after retry" );
-      next_send = now + SEND_INTERVAL_MS;
+      next_send = now;
     }
     else
     {

@@ -39,7 +39,7 @@ Details, constraints and the reset circuit: [docs/pinning.md](docs/pinning.md).
 
 ```bash
 ./scripts/install_arduino_cli.sh --with-esp32   # arduino-cli + esp32 core + libraries
-cp Sensor/secrets.h.example Sensor/secrets.h    # then edit the WiFi credentials
+cp Sensor/secrets.h.example Sensor/secrets.h    # edit WiFi credentials + UDP targets
 ./scripts/compile.sh                            # compile
 ./scripts/compile.sh --upload -p /dev/ttyUSB0   # compile and flash
 ```
@@ -51,8 +51,8 @@ Board: `esp32:esp32:esp32` (ESP32 Dev Module). Do **not** select a WROVER/uPesy
 variant, that enables PSRAM and logs `quad_psram: PSRAM ID read error` on every
 boot.
 
-Libraries: `Adafruit NeoPixel`, `DHT sensor library` (pulls
-`Adafruit Unified Sensor`).
+Libraries: `Adafruit NeoPixel`. The DHT22 is bit banged in `Sensor/DhtReader.ino`
+on purpose - see [Sensor lockup recovery](#sensor-lockup-recovery).
 
 ## Protocol
 
@@ -95,8 +95,22 @@ Log lines are `[LEVEL] message` on serial and are additionally sent as
 ## Configuration
 
 Compile time settings live in `Sensor/SensorConfig.h` (pins, intervals, sensor
-count). WiFi credentials come from `Sensor/secrets.h`, which is git-ignored;
-`Sensor/secrets.h.example` is the template.
+count). WiFi credentials and the explicit UDP targets come from
+`Sensor/secrets.h`, which is git-ignored; `Sensor/secrets.h.example` is the
+template.
+
+```cpp
+constexpr WifiCredential WIFI_NETWORKS[] = {
+  { "MyWiFi", "secret" },
+};
+
+// unicast targets on top of the broadcast address
+const char *const SERVER_TARGETS[] = {
+  "192.168.1.10",
+};
+```
+
+If only one DHT22 is wired, set `SENSOR_COUNT = 1` in `SensorConfig.h`.
 
 ## Sensor lockup recovery
 
@@ -105,3 +119,21 @@ The DHT22 occasionally stops answering and only recovers after a power cycle
 reads in a row the firmware switches `PIN_DHT_POWER` off for
 `DHT_POWER_OFF_MS`, turns it back on, waits `DHT_POWER_ON_SETTLE_MS` and
 resumes sampling. The number of power cycles is part of the heartbeat log line.
+
+A sensor that never answered since boot is treated as "not connected": the
+firmware logs a wiring hint and does not power cycle, so a missing second
+sensor cannot interrupt a working one.
+
+### Why the DHT22 is read by hand
+
+The Adafruit DHT library uses a cycle counter timeout calibrated for AVR. On an
+ESP32 the loop body of `expectPulse()` is roughly 30x slower than the assumed
+one cycle, so a sensor that does not answer keeps the CPU inside
+`noInterrupts()` for up to ~20 seconds per failed read. That trips the ESP32
+interrupt watchdog and reboots the board - visible as
+`reset reason: interrupt watchdog` with no UDP traffic, because the reboot
+happens before the first message is sent.
+
+`Sensor/DhtReader.ino` implements the 40 bit transaction with microsecond
+timeouts instead: a missing sensor aborts after ~200 us, a half finished
+transfer after a few milliseconds.

@@ -91,7 +91,7 @@ a low-side switch. Note the **C-B-E** pin order of this part.
 ```
 DHT22 #1 VCC  ── 3.3 V
 DHT22 #2 VCC  ── 3.3 V
-DHT22 DATA    ── GPIO4 / GPIO22  + 4.7–10 kΩ pullup to 3.3 V
+DHT22 DATA    ── GPIO4 / GPIO22  + 4.7–10 kΩ pullup to 3.3 V (mandatory)
 DHT22 GND     ── BC337 collector
 BC337 emitter ── board GND
 BC337 base    ── 1 kΩ ── GPIO16,  plus 10 kΩ from base to GND
@@ -135,6 +135,13 @@ collector/emitter still "works" but with much lower gain.
   collector, the total current stays at a few mA.
 - Alternatively switch the 3.3 V side with a high-side PNP/PMOS; the low-side
   NPN above is simpler and needs no extra inversion.
+
+### Pullup is required
+
+The DHT22 data line needs an external 4.7–10 kΩ pullup to 3.3 V. The internal
+~45 kΩ pullup the firmware enables is only a fallback - without the external
+resistor reads fail or return checksum errors, typically only for the sensor
+with the longer wire.
 
 ## Firmware usage
 

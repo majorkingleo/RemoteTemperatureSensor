@@ -2,7 +2,6 @@
 #define DHT_READER_H
 
 #include <Arduino.h>
-#include <DHT.h>
 
 #include <limits>
 
@@ -10,6 +9,17 @@
 
 /*
  * Reads up to two DHT22 sensors without blocking the main loop.
+ *
+ * The bit banging is done here instead of with the Adafruit DHT library: that
+ * library uses a cycle counter based timeout that is calibrated for AVR and
+ * results in several seconds of interrupts()==off on an ESP32 when the sensor
+ * does not answer. That trips the ESP32 interrupt watchdog and the board
+ * reboots before the first UDP message is sent (see the "interrupt watchdog"
+ * reset reason).
+ *
+ * All waits below are microsecond based with a hard upper bound, so a missing
+ * or dead sensor costs at most a few microseconds, and a half finished
+ * transfer at most a few milliseconds.
  *
  * The DHT22 must not be sampled more often than every 2 s and sometimes locks
  * up completely (see ../pi_sensor). A failed read is retried, and after
@@ -42,10 +52,9 @@ protected:
     POWER_OFF,    // sensor power is switched off
   };
 
-  DHT *sensors[MAX_SENSORS] = {};
-
   Reading readings[MAX_SENSORS];
   unsigned failures[MAX_SENSORS] = {};
+  bool ever_valid[MAX_SENSORS] = {};
 
   State state = State::SETTLE;
   unsigned next_sensor = 0;
@@ -60,13 +69,14 @@ public:
   void run();
 
   unsigned sensor_count() const { return SENSOR_COUNT; }
+  unsigned sensor_pin( unsigned sensor ) const { return SENSOR_PINS[sensor]; }
 
   const Reading &reading( unsigned sensor ) const { return readings[sensor]; }
 
-  // true if at least one sensor delivered a valid value in the last cycle
+  // true if at least one sensor delivered a valid value
   bool has_valid_reading() const;
 
-  // true if a sensor failed and the error state should be shown
+  // true if no sensor has a valid reading, used for the error LED
   bool sensor_error() const;
 
   unsigned get_power_cycles() const { return power_cycles; }
@@ -75,6 +85,9 @@ protected:
   void read_sensor( unsigned sensor, unsigned long now );
   void start_power_cycle( unsigned long now );
   void set_power( bool on );
+
+  // one 40 bit transaction, returns false on timeout or checksum error
+  static bool read_raw( unsigned pin, float &temp_celsius, float &humidity );
 };
 
 #endif

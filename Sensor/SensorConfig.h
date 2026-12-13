@@ -32,6 +32,19 @@ constexpr unsigned SENSOR_COUNT = 2;
 // DHT22 needs at least 2 s between two samples
 constexpr unsigned long DHT_SAMPLE_INTERVAL_MS = 2500;
 
+// Timing of one bit banged transaction, all in microseconds.
+// The start signal has to hold the line low for at least 1 ms.
+constexpr unsigned long DHT_START_LOW_US = 1200;
+
+// A present sensor pulls the line low within ~20-40 us after the start signal
+constexpr unsigned long DHT_RESPONSE_TIMEOUT_US = 200;
+
+// Longest pulse of the transfer is ~80 us (bit 1 high phase)
+constexpr unsigned long DHT_PULSE_TIMEOUT_US = 120;
+
+// Bit 0 has a ~27 us high phase, bit 1 a ~70 us one
+constexpr unsigned long DHT_ONE_THRESHOLD_US = 50;
+
 // Start of the next sensor read after the previous one finished
 constexpr unsigned long DHT_SENSOR_GAP_MS = 500;
 
@@ -61,6 +74,6 @@ constexpr bool SEND_HEARTBEAT = true;
 constexpr unsigned long SERIAL_BAUD = 115200;
 
 // Encode DEBUG messages over UDP as well (WARN/ERROR are always sent)
-constexpr bool LOG_DEBUG_OVER_UDP = false;
+constexpr bool LOG_DEBUG_OVER_UDP = true;
 
 #endif

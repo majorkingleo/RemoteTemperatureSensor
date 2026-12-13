@@ -13,7 +13,7 @@ set -euo pipefail
 readonly ARDUINO_CLI_REPO="arduino/arduino-cli"
 readonly ESP32_INDEX_URL="https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json"
 readonly INSTALL_DIR="${ARDUINO_CLI_INSTALL_DIR:-${HOME}/.local/bin}"
-readonly NEEDED_LIBRARIES=("Adafruit NeoPixel" "DHT sensor library")
+readonly NEEDED_LIBRARIES=("Adafruit NeoPixel")
 
 MODE="auto"
 WITH_ESP32=false
@@ -46,7 +46,7 @@ Options:
   --download      install the official GitHub release into ~/.local/bin
                   (no root, used automatically when the package is unavailable)
   --with-esp32    additionally install the esp32:esp32 core and the
-                  Adafruit NeoPixel and DHT sensor libraries
+                  Adafruit NeoPixel library
   --dry-run       print the commands instead of executing them
   -h, --help      show this help
 

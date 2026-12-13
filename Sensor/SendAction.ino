@@ -2,23 +2,62 @@
 
 #include <WiFi.h>
 
-SendAction::SendAction()
-: localIP( WiFi.localIP().toString() ),
-  macAddress( WiFi.macAddress() )
-{
-  uint32_t local_ip = WiFi.localIP();
-  uint32_t broadcast_ip = local_ip | ( ~ (uint32_t)WiFi.subnetMask() );
+#include "secrets.h"
 
-  Serial.write( "Broadcastip=" );
-  Serial.write( IPAddress{ broadcast_ip }.toString().c_str() );
-  Serial.write( "\n" );
+#ifndef SENSOR_SECRETS_VERSION
+#error "Sensor/secrets.h is outdated: copy Sensor/secrets.h.example over it"
+#endif
 
-  add_server_ip( IPAddress{ broadcast_ip } );
-}
+#if SENSOR_SECRETS_VERSION < 2
+#error "Sensor/secrets.h is outdated (missing SERVER_TARGETS): copy Sensor/secrets.h.example over it"
+#endif
 
 void SendAction::add_server_ip( const IPAddress & address )
 {
   server_ips.insert( address );
+}
+
+SendAction::SendAction()
+: localIP( WiFi.localIP().toString() ),
+  macAddress( WiFi.macAddress() )
+{
+  // a bound socket makes the local port deterministic and allows receiving
+  // (the ACK used by the server detection in Phase 3)
+  Udp.begin( 0 );
+
+  const uint32_t local_ip = WiFi.localIP();
+  const uint32_t broadcast_ip = local_ip | ( ~ (uint32_t)WiFi.subnetMask() );
+
+  add_server_ip( IPAddress{ broadcast_ip } );
+
+  for( const char *target : SERVER_TARGETS )
+  {
+    IPAddress ip;
+
+    if( !ip.fromString( target ) )
+    {
+      Serial.print( "invalid SERVER_TARGETS entry: " );
+      Serial.println( target );
+      continue;
+    }
+
+    add_server_ip( ip );
+  }
+
+  Serial.print( "broadcast: " );
+  Serial.println( IPAddress{ broadcast_ip }.toString() );
+
+  Serial.print( "udp targets (" );
+  Serial.print( (unsigned)server_ips.size() );
+  Serial.println( "):" );
+
+  for( const auto & ip : server_ips )
+  {
+    Serial.print( "  " );
+    Serial.print( ip.toString() );
+    Serial.print( ":" );
+    Serial.println( UDP_PORT );
+  }
 }
 
 /*
@@ -38,12 +77,12 @@ String SendAction::begin_message( const String & action )
   return message;
 }
 
-void SendAction::send( const String & action )
+bool SendAction::send( const String & action )
 {
-  send_line( begin_message( action ) );
+  return send_line( begin_message( action ) );
 }
 
-void SendAction::send_sensor_reading( unsigned sensor, float temp_celsius, float humidity, bool valid )
+bool SendAction::send_sensor_reading( unsigned sensor, float temp_celsius, float humidity, bool valid )
 {
   String message = begin_message( "SensorReading" );
 
@@ -52,31 +91,56 @@ void SendAction::send_sensor_reading( unsigned sensor, float temp_celsius, float
   message += ";HUM=" + String( humidity, 2 );
   message += ";VALID=" + String( valid ? 1 : 0 );
 
-  send_line( message );
+  return send_line( message );
 }
 
-void SendAction::send_log( const String & level, const String & message_text )
+bool SendAction::send_log( const String & level, const String & message_text )
 {
   String message = begin_message( "Log" );
 
   message += ";LEVEL=" + level;
   message += ";MSG=" + message_text;
 
-  send_line( message );
+  return send_line( message );
 }
 
 /*
  * The trailing newline keeps the format identical to the RemoteButton, whose
  * server side splits the datagram into lines first.
+ *
+ * Serial is used for the error report instead of LOG: the Logger forwards to
+ * this very function, so logging here would recurse.
  */
-void SendAction::send_line( const String & line )
+bool SendAction::send_line( const String & line )
 {
   const String msg_data = line + "\n";
 
+  bool ok = true;
+
   for( const auto & ip : server_ips )
   {
-    Udp.beginPacket( ip, UDP_PORT );
+    if( Udp.beginPacket( ip, UDP_PORT ) != 1 )
+    {
+      Serial.print( "beginPacket failed for " );
+      Serial.println( ip.toString() );
+      ok = false;
+      continue;
+    }
+
     Udp.write( reinterpret_cast<const uint8_t*>( msg_data.c_str() ), msg_data.length() );
-    Udp.endPacket();
+
+    if( Udp.endPacket() != 1 )
+    {
+      Serial.print( "endPacket failed for " );
+      Serial.println( ip.toString() );
+      ok = false;
+    }
   }
+
+  if( !ok )
+  {
+    failed++;
+  }
+
+  return ok;
 }
