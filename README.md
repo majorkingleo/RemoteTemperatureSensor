@@ -30,7 +30,7 @@ integration) and Phase 3 (HTTP config return path) are planned only, see
 | NeoPixel data | 32 |
 | Simple LED (optional) | 33 |
 | DHT22 #1 data | 4 |
-| DHT22 #2 data | 22 |
+| DHT22 #2 data | 23 |
 | DHT22 power reset | 16 |
 
 Details, constraints and the reset circuit: [docs/pinning.md](docs/pinning.md).

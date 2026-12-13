@@ -18,7 +18,7 @@ constexpr unsigned PIN_LED = 33;
 
 // DHT22 data lines, one per sensor
 constexpr unsigned PIN_DHT22_0 = 4;
-constexpr unsigned PIN_DHT22_1 = 22;
+constexpr unsigned PIN_DHT22_1 = 23;
 
 // DHT22 power reset line (MOSFET/relay low side switch).
 // HIGH = sensor powered on, LOW = sensor powered off.

@@ -75,7 +75,7 @@ In `Sensor/`:
 3. NeoPixel on `PIN_NEOPIXEL` (default GPIO32); simple LED on `PIN_LED`
    (default GPIO33, optional); DHT22 power reset on `PIN_DHT_POWER`
    (default GPIO16).
-4. Read up to 2× DHT22 (default GPIO4, GPIO22) with ≥ 2 s spacing.
+4. Read up to 2× DHT22 (default GPIO4, GPIO23) with ≥ 2 s spacing.
 5. Every broadcast interval (default 30 s) send one datagram per sensor:
 
 ```

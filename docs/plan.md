@@ -298,7 +298,7 @@ Proposed pin map:
 | NeoPixel data | 32 | RMT-capable, same as RemoteButton |
 | Simple LED | 33 | output, optional |
 | DHT22 #1 data | 4 | matches pi_sensor indoor; 4.7–10 kΩ pullup to 3.3 V |
-| DHT22 #2 data | 22 | matches pi_sensor outdoor; 4.7–10 kΩ pullup to 3.3 V |
+| DHT22 #2 data | 23 | board layout; 4.7–10 kΩ pullup to 3.3 V |
 | DHT22 power reset | 16 | output to a BC337 low-side switch that switches the DHT22 GND |
 
 Reset line notes:

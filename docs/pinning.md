@@ -12,7 +12,7 @@ Sources used: `docs/ESP-32_DevKit_C_V4_Datenblatt_*.pdf` and
 | NeoPixel data | 32 | output (RMT) | Single NeoPixel; same pin as RemoteButton |
 | Simple LED (green) | 33 | output | Optional status LED, 220 Ω series resistor to GND |
 | DHT22 #1 data | 4 | input + pullup | Indoor sensor; 4.7–10 kΩ pullup to 3.3 V |
-| DHT22 #2 data | 22 | input + pullup | Outdoor sensor; 4.7–10 kΩ pullup to 3.3 V |
+| DHT22 #2 data | 23 | input + pullup | Outdoor sensor; 4.7–10 kΩ pullup to 3.3 V |
 | DHT22 power reset | 16 | output | Switches DHT22 power for the watchdog reset |
 
 All pins are used with 3.3 V levels. Do not apply 5 V to any GPIO.
@@ -30,10 +30,17 @@ From the Dev Kit C V4 datasheet:
 
 Notes:
 
-- GPIO4 and GPIO22 are the same DHT22 pins used in `pi_sensor`, so the wiring
-  is familiar. GPIO4 appears in the AZ datasheet's strapping list; the DHT22
-  data line idles HIGH through the pullup, which satisfies that requirement.
-  If boot trouble ever appears, GPIO16/17 are the fallback data pins.
+- GPIO4 is the same indoor DHT22 pin used in `pi_sensor`, so the wiring is
+  familiar. GPIO4 appears in the AZ datasheet's strapping list; the DHT22 data
+  line idles HIGH through the pullup, which satisfies that requirement. If boot
+  trouble ever appears, GPIO16/17 are the fallback data pins.
+- GPIO23 is the default VSPI MOSI pin. The VSPI bus is not used in this project
+  (the NeoPixel is driven over RMT), so GPIO23 is free as a plain digital input.
+  It is not a strapping pin and not HIGH at boot, so it is safe for the second
+  sensor.
+- GPIO22 (the second DHT22 pin on the Raspberry Pi) was replaced by GPIO23
+  because of the board layout; the firmware pin is `PIN_DHT22_1` in
+  `Sensor/SensorConfig.h`.
 - GPIO32/33 are touch/ADC-capable but are used here as plain digital outputs;
   that is fine and matches RemoteButton.
 
@@ -91,7 +98,8 @@ a low-side switch. Note the **C-B-E** pin order of this part.
 ```
 DHT22 #1 VCC  ── 3.3 V
 DHT22 #2 VCC  ── 3.3 V
-DHT22 DATA    ── GPIO4 / GPIO22  + 4.7–10 kΩ pullup to 3.3 V (mandatory)
+DHT22 DATA 0  ── GPIO4   + 4.7–10 kΩ pullup to 3.3 V (mandatory)
+DHT22 DATA 1  ── GPIO23  + 4.7–10 kΩ pullup to 3.3 V (mandatory)
 DHT22 GND     ── BC337 collector
 BC337 emitter ── board GND
 BC337 base    ── 1 kΩ ── GPIO16,  plus 10 kΩ from base to GND
