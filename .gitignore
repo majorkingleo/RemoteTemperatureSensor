@@ -1,0 +1,16 @@
+# compile artifacts
+build/
+*.bin
+*.elf
+*.map
+
+# arduino-cli
+.arduino15/
+arduino-cli.yaml
+
+# local secrets - never commit credentials
+Sensor/secrets.h
+
+# listener output
+sensor_readings.csv
+sensor.log
