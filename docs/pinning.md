@@ -82,35 +82,67 @@ VSS    ── GND
 The DHT22 occasionally locks up and only a power cycle recovers it (see the
 `pi_sensor` notes). GPIO16 is reserved as the power-cycle line.
 
-Recommended circuit — logic-level N-MOSFET as a low-side switch on the DHT22
-GND:
+Available part: **BC337-xBK** (`docs/BC337BK_DIO.pdf`, Diotec) — an NPN
+Si-epitaxial planar transistor in a TO-92 case, not a MOSFET. It works fine as
+a low-side switch. Note the **C-B-E** pin order of this part.
+
+### Circuit (BC337 low-side switch)
 
 ```
-DHT22 VCC  ── 3.3 V
-DHT22 DATA ── GPIO4 / GPIO22  + 4.7–10 kΩ pullup to 3.3 V
-DHT22 GND  ── MOSFET drain
-MOSFET source ── board GND
-MOSFET gate ── GPIO16  + 10 kΩ pulldown to GND
+DHT22 #1 VCC  ── 3.3 V
+DHT22 #2 VCC  ── 3.3 V
+DHT22 DATA    ── GPIO4 / GPIO22  + 4.7–10 kΩ pullup to 3.3 V
+DHT22 GND     ── BC337 collector
+BC337 emitter ── board GND
+BC337 base    ── 1 kΩ ── GPIO16,  plus 10 kΩ from base to GND
 ```
 
-Polarity:
+Polarity (unchanged, no inversion in firmware):
 
-- GPIO16 **HIGH** = DHT22 powered on.
-- GPIO16 **LOW** = DHT22 powered off.
+- GPIO16 **HIGH** = transistor conducts = DHT22 **powered on**.
+- GPIO16 **LOW** = transistor blocks = DHT22 **powered off**.
 
-The 10 kΩ gate pulldown guarantees the sensor is **off during boot/reset**
-until the firmware drives the pin high.
+### Component values
 
-Alternative: reuse the pi_sensor relay board (active-low: 0 = on, 1 = off).
-In that case invert the polarity in firmware and keep the boot state = off.
+| Part | Value | Why |
+|------|-------|-----|
+| Base resistor | **1 kΩ** | I_B = (3.3 V − V_BE≈0.8 V) / 1 kΩ ≈ 2.4 mA. With h_FE ≥ 100 the transistor can sink ~240 mA; the DHT22 needs < 10 mA, so it is deep in saturation. 4.7 kΩ also works (I_B ≈ 0.45 mA). |
+| Base pulldown | **10 kΩ** | Keeps the transistor off while GPIO16 is high-Z during boot/reset, so the sensors stay unpowered until the firmware drives the pin. Costs only ~0.08 mA of base current. |
+
+Relevant BC337 limits from the datasheet: V_CEO 45 V, I_C 800 mA, P_tot 625 mW,
+V_CEsat ≤ 0.7 V, V_BE ≤ 1.2 V, h_FE 100–630 (depending on the gain group).
+All of them are far above what this circuit uses.
+
+With V_CEsat well below 0.1 V at these currents, the sensor GND sits
+practically on board GND — no effect on the 3.3 V supply or the data line.
+
+### Pinout warning
+
+The BC337-xBK is **C-B-E** in TO-92. Many other TO-92 NPN parts (BC547,
+2N3904, ...) are **E-B-C** — verify the part before soldering, a swapped
+collector/emitter still "works" but with much lower gain.
+
+### Alternatives
+
+- Logic-level N-MOSFET as a low-side switch on the DHT22 GND (drain to sensor
+  GND, source to board GND, gate to GPIO16, 10 kΩ gate pulldown).
+- Reuse the pi_sensor relay board (active-low: 0 = on, 1 = off). In that case
+  invert the polarity in firmware and keep the boot state = off.
+
+### Notes
+
+- Both DHT22 sensors can share one switch: connect both GND pins to the
+  collector, the total current stays at a few mA.
+- Alternatively switch the 3.3 V side with a high-side PNP/PMOS; the low-side
+  NPN above is simpler and needs no extra inversion.
 
 ## Firmware usage
 
 - On boot: drive GPIO16 HIGH after setup to power the sensors.
 - After N failed DHT22 reads: drive GPIO16 LOW, wait a few seconds, drive HIGH,
   wait for the sensor to settle, then retry.
-- Never leave the reset line floating; the gate pulldown handles the unconfigured
-  boot state.
+- Never leave the reset line floating; the base pulldown handles the
+  unconfigured boot state.
 
 ## Current / power
 

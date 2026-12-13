@@ -299,19 +299,21 @@ Proposed pin map:
 | Simple LED | 33 | output, optional |
 | DHT22 #1 data | 4 | matches pi_sensor indoor; 4.7–10 kΩ pullup to 3.3 V |
 | DHT22 #2 data | 22 | matches pi_sensor outdoor; 4.7–10 kΩ pullup to 3.3 V |
-| DHT22 power reset | 16 | output to MOSFET/relay that switches the DHT22 power |
+| DHT22 power reset | 16 | output to a BC337 low-side switch that switches the DHT22 GND |
 
 Reset line notes:
 
 - GPIO16 is the power-cycle/reset output for the DHT22 (same purpose as the
   pi_sensor watchdog relay).
-- Simplest circuit: logic-level N-MOSFET as a low-side switch on the DHT22 GND.
-  GPIO16 HIGH = sensor powered on; GPIO16 LOW = sensor powered off.
-- Add a 10 kΩ pulldown from the MOSFET gate to GND so the sensor is **powered
-  off during boot/reset** until the firmware drives the pin.
+- Circuit: **BC337-xBK** (NPN, TO-92, C-B-E) as a low-side switch on the DHT22
+  GND: collector to sensor GND, emitter to board GND, base via 1 kΩ to GPIO16
+  plus 10 kΩ base-to-GND. GPIO16 HIGH = sensor powered on, LOW = off.
+- The 10 kΩ base pulldown keeps the sensor **powered off during boot/reset**
+  until the firmware drives the pin.
 - If reusing a relay board like the pi_sensor one instead (which was active-low,
   0 = on, 1 = off), adapt the polarity in firmware and keep the boot state
   = power off.
+- Details and component values: [pinning.md](pinning.md).
 
 NeoPixel current (one LED ≈ up to 60 mA) plus WiFi TX plus 2× DHT22; the
 Dev-Kit USB supply is usually fine, verify if powered differently.
@@ -326,8 +328,8 @@ Dev-Kit USB supply is usually fine, verify if powered differently.
   sensor on the other core or serialize the operations.
 - Robustness: implement read timeout + retry and a "sensor error" LED state.
 - The pi_sensor notes say the DHT22 sometimes locks up and needs a power cycle.
-  Use the GPIO16 reset line (MOSFET on DHT22 GND or a relay on VCC) to
-  power-cycle a stuck sensor after N failed reads.
+  Use the GPIO16 reset line (BC337 low-side switch on the DHT22 GND, or a relay
+  on VCC) to power-cycle a stuck sensor after N failed reads.
 
 ## Measurement cadence
 
