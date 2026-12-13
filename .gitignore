@@ -14,3 +14,7 @@ Sensor/secrets.h
 # listener output
 sensor_readings.csv
 sensor.log
+
+# python
+__pycache__/
+*.pyc
