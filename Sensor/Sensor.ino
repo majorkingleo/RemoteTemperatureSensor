@@ -1,25 +1,39 @@
-#include <WiFi.h>
-#include <WiFiAP.h>
-#include <WiFiClient.h>
-#include <WiFiGeneric.h>
-#include <WiFiMulti.h>
-#include <WiFiSTA.h>
-#include <WiFiScan.h>
-#include <WiFiServer.h>
-#include <LedCommandSequence.h>
-#include <CountButton.h>
-#include <CommandClient.h>
-#include <MultiWiFi.h>
-#include <CommandSetButtonPressedLights.h>
-#include <SendAction.h>
-#include <esp_system.h>
-#include <optional>
+/*
+ * RemoteTemperatureSensor
+ *
+ * Reads up to two DHT22 sensors and broadcasts the values as UDP
+ * KEY=VALUE;... datagrams to the server. A NeoPixel shows the device state,
+ * an optional plain LED mirrors it.
+ *
+ * Derived from the UselessPope-RemoteButton project; the WiFi handling, the
+ * UDP message format and the LED code were reused from there.
+ *
+ * See docs/plan.md, docs/pinning.md and docs/implementation-plan-low-cost-agent.md
+ */
 
-const unsigned PIN_BUTTON_BOOT_0 = 0;
-const unsigned PIN_BUTTON = 19;
-const unsigned PIN_LED1 = 32;
+#include <WiFi.h>
+#include <esp_system.h>
+#include <Adafruit_NeoPixel.h>
+#include <optional>
+#include <vector>
+
+#include "SensorConfig.h"
+#include "secrets.h"
+
+#include "Logger.h"
+#include "DhtReader.h"
+#include "StatusLed.h"
+#include "SendAction.h"
+#include "MultiWiFi.h"
+
+// Phase 3 (config return path) uses these, kept compiled so the modules stay
+// in sync with the RemoteButton origin.
+#include "LedCommandSequence.h"
+#include "CommandClient.h"
 
 namespace {
+
+  constexpr unsigned long WIFI_RETRY_INTERVAL_MS = 30000;
 
   const char * reset_reason_name( esp_reset_reason_t reason )
   {
@@ -37,133 +51,183 @@ namespace {
       default:                return "unknown";
     }
   }
-
 }
 
+Adafruit_NeoPixel neopixel( 1, PIN_NEOPIXEL );
+StatusLed status_led( neopixel );
+DhtReader dht;
 
-
-void initWiFi() 
-{
-  WiFi.mode(WIFI_STA);
-  WiFi.begin("TKZiegelstrasseFast", "internet");
-
-  Serial.print("Connecting to WiFi ..");
-  while(WiFi.status() != WL_CONNECTED) {
-    Serial.print('.');
-    delay(1000);
-  }
-  Serial.print("wifi: "); Serial.println(WiFi.localIP().toString());
-  Serial.print("mac:  "); Serial.println(WiFi.macAddress()); 
-}
-
-//CountButton button_boot( PIN_BUTTON_BOOT_0 );
-Button button( PIN_BUTTON );
-WiFiServer server(80); // Port 80
-Adafruit_NeoPixel led1(1,PIN_LED1);
-CommandSetButtonPressedLights command_set_button_pressed_lights(led1, 0 );
-CommandSetButtonReleasedLights command_set_button_released_lights(led1, 0 );
-CommandClient client( server );
+std::optional<MultiWiFi> multi_wifi;
 std::optional<SendAction> send_action;
-unsigned long last_ping_deadline = 0;
 
-void initMultiWiFi() 
+bool wifi_connected = false;
+unsigned long next_wifi_attempt = 0;
+unsigned long next_send = 0;
+
+/*
+ * Connects to the first reachable network from secrets.h. Blocks for the
+ * duration of one attempt (a few seconds), which is fine during setup and
+ * during the retry window.
+ */
+bool connect_wifi()
 {
-  MultiWiFi multi_wifi;
+  multi_wifi.emplace();
 
-  WiFi.mode(WIFI_STA);
-  multi_wifi.add("TKPapst", "johannespaul");
-
-  Serial.print("Connecting to WiFi ..");
-  while(multi_wifi.run() != WL_CONNECTED) {
-    Serial.print("cannot connect to Wifi");
-    led1.setPixelColor( 0, 100, 0, 0 );
-    led1.show();
-    delay(500);
+  for( unsigned i = 0; i < SENSOR_MAX_WIFI_NETWORKS && i < sizeof( WIFI_NETWORKS ) / sizeof( WIFI_NETWORKS[0] ); i++ )
+  {
+    multi_wifi->add( WIFI_NETWORKS[i].ssid, WIFI_NETWORKS[i].pass );
   }
-  Serial.print("wifi: "); Serial.println(WiFi.localIP().toString());
-  Serial.print("mac:  "); Serial.println(WiFi.macAddress()); 
 
-  send_action.emplace();
+  WiFi.mode( WIFI_STA );
 
-  led1.setPixelColor( 0, 0, 100, 0 );
-  led1.show();
+  const int status = multi_wifi->run();
+
+  if( status != WL_CONNECTED )
+  {
+    return false;
+  }
+
+  Serial.print( "wifi: " ); Serial.println( WiFi.localIP().toString() );
+  Serial.print( "mac:  " ); Serial.println( WiFi.macAddress() );
+
+  return true;
 }
 
-void setup() {
-  Serial.begin(115200);
+void send_pending_readings()
+{
+  if( !send_action )
+  {
+    return;
+  }
 
-  Serial.print("boot, reset reason: ");
-  Serial.println( reset_reason_name( esp_reset_reason() ) );
+  for( unsigned i = 0; i < dht.sensor_count(); i++ )
+  {
+    const DhtReader::Reading &r = dht.reading( i );
 
-  // the button switches to 3V3, the internal pull-down keeps the input low
-  // while it is not pressed (active high, see button.set_inverted below)
-  pinMode(button.get_pin(),INPUT_PULLDOWN);
-  pinMode(PIN_LED1,OUTPUT);
-  led1.begin();
-  led1.setPixelColor(0,100,100,0);
-  led1.show();
+    // an invalid reading is reported as a Log warning by the DhtReader, there
+    // is nothing to store for the server
+    if( !r.valid )
+    {
+      continue;
+    }
 
-  Serial.print("button pin idle level: ");
-  delay(50);
-  Serial.println(digitalRead(button.get_pin()));
+    send_action->send_sensor_reading( i, r.temp_celsius, r.humidity, r.valid );
+  }
 
-  //initWiFi();
-  initMultiWiFi();
+  if( !SEND_HEARTBEAT )
+  {
+    return;
+  }
 
-  server.begin();
-  server.setNoDelay(true);
-
-  client.add( &command_set_button_pressed_lights );
-  client.add( &command_set_button_released_lights );
-
-  // active high: the pin reads HIGH while the button is pressed
-  button.set_inverted( false );
-
-  // keep the first UDP ping away from the boot moment, where WiFi
-  // transmit and LED current peaks at the same time
-  last_ping_deadline = millis() + 10000;
+  send_action->send_log( "INFO",
+    String( "alive uptime=" ) + String( millis() / 1000 ) +
+    " rssi=" + String( WiFi.RSSI() ) +
+    " power_cycles=" + String( dht.get_power_cycles() ) );
 }
 
-void loop() {
+void update_status_led()
+{
+  if( !wifi_connected )
+  {
+    status_led.set_state( StatusLed::State::WIFI_CONNECTING );
+    return;
+  }
 
-  button.gather();
+  if( dht.sensor_error() )
+  {
+    status_led.set_state( StatusLed::State::SENSOR_ERROR );
+    return;
+  }
 
-  if( button.did_button_changed_state() ) {
+  status_led.set_state( StatusLed::State::WIFI_CONNECTED );
+}
 
-      button.reset();
+void setup()
+{
+  Serial.begin( SERIAL_BAUD );
+  delay( 200 );
 
-      if( button.was_button_pressed() ) {
-        send_action->send("ButtonPressed");
-        Serial.write( "pressed\n" );
+  LOG.info( String( "boot, reset reason: " ) + reset_reason_name( esp_reset_reason() ) );
 
-        command_set_button_pressed_lights.play();
-        //led1.setPixelColor(0,100,000,60,60);
-        //led1.show();
+  neopixel.begin();
+  status_led.begin();
+  status_led.set_state( StatusLed::State::BOOT );
 
-      } else {
-        send_action->send("ButtonReleased");
-        Serial.write( "released\n" );
+  dht.begin();
 
-        command_set_button_released_lights.play();
-        //led1.setPixelColor(0,0,0,100,60);
-        //led1.show();
+  status_led.set_state( StatusLed::State::WIFI_CONNECTING );
 
+  wifi_connected = connect_wifi();
+
+  if( wifi_connected )
+  {
+    // the constructor caches IP and MAC, so it must be created after connect
+    send_action.emplace();
+
+    LOG.set_sink( []( Logger::Level level, const String & message ) {
+      if( send_action )
+      {
+        send_action->send_log( Logger::level_name( level ), message );
       }
+    } );
 
+    LOG.info( "server targets ready" );
+    next_send = millis() + SEND_INTERVAL_MS;
+
+    status_led.set_state( StatusLed::State::WIFI_CONNECTED );
+  }
+  else
+  {
+    LOG.warn( "wifi connect failed, retrying" );
+    next_wifi_attempt = millis() + WIFI_RETRY_INTERVAL_MS;
+  }
+}
+
+void loop()
+{
+  const unsigned long now = millis();
+
+  if( !wifi_connected && now >= next_wifi_attempt )
+  {
+    wifi_connected = connect_wifi();
+
+    if( wifi_connected )
+    {
+      send_action.emplace();
+
+      LOG.set_sink( []( Logger::Level level, const String & message ) {
+        if( send_action )
+        {
+          send_action->send_log( Logger::level_name( level ), message );
+        }
+      } );
+
+      LOG.info( "wifi connected after retry" );
+      next_send = now + SEND_INTERVAL_MS;
+    }
+    else
+    {
+      next_wifi_attempt = now + WIFI_RETRY_INTERVAL_MS;
+    }
   }
 
-  if( last_ping_deadline < millis() ) {
-    last_ping_deadline = millis() + 10000;
-    send_action->send("Ping");
+  if( wifi_connected && WiFi.status() != WL_CONNECTED )
+  {
+    wifi_connected = false;
+    send_action.reset();
+    LOG.set_sink( nullptr );
+    LOG.error( "wifi connection lost" );
+    next_wifi_attempt = now + WIFI_RETRY_INTERVAL_MS;
   }
 
-  command_set_button_pressed_lights();
-  command_set_button_released_lights();
-  std::optional<IPAddress> o_connection = client();
-  
-  if( o_connection ) {
-    send_action->add_server_ip( *o_connection );
+  dht.run();
+
+  if( wifi_connected && now >= next_send )
+  {
+    next_send = now + SEND_INTERVAL_MS;
+    send_pending_readings();
   }
 
-  //delay(50);
+  update_status_led();
+  status_led.run();
 }
