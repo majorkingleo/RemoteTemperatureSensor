@@ -1,0 +1,107 @@
+# RemoteTemperatureSensor
+
+Remote temperature/humidity sensor on an **ESP32-WROOM-32**
+(AZ-Delivery ESP32 Dev Kit C V4) with up to two **DHT-22** sensors. The ESP32
+broadcasts the values as UDP datagrams to a server, a NeoPixel shows the device
+state.
+
+Derived from [UselessPope-RemoteButton](../UselessPope-RemoteButton): the WiFi
+handling, the UDP message format and the NeoPixel code were reused from there.
+
+## Status
+
+Phase 1 (firmware MVP) is implemented: the ESP32 connects to WiFi, samples the
+DHT22 sensors and broadcasts readings and log lines over UDP. Phase 2 (broker
+integration) and Phase 3 (HTTP config return path) are planned only, see
+[docs/implementation-plan-low-cost-agent.md](docs/implementation-plan-low-cost-agent.md).
+
+## Documentation
+
+| Document | Content |
+|----------|---------|
+| [docs/plan.md](docs/plan.md) | Goal, protocol, LED states, logging strategy |
+| [docs/pinning.md](docs/pinning.md) | Pin assignment and reset circuit |
+| [docs/implementation-plan-low-cost-agent.md](docs/implementation-plan-low-cost-agent.md) | Phased implementation plan |
+
+## Hardware
+
+| Signal | GPIO |
+|--------|------|
+| NeoPixel data | 32 |
+| Simple LED (optional) | 33 |
+| DHT22 #1 data | 4 |
+| DHT22 #2 data | 22 |
+| DHT22 power reset | 16 |
+
+Details, constraints and the reset circuit: [docs/pinning.md](docs/pinning.md).
+
+## Build
+
+```bash
+./scripts/install_arduino_cli.sh --with-esp32   # arduino-cli + esp32 core + libraries
+cp Sensor/secrets.h.example Sensor/secrets.h    # then edit the WiFi credentials
+./scripts/compile.sh                            # compile
+./scripts/compile.sh --upload -p /dev/ttyUSB0   # compile and flash
+```
+
+VS Code: `Ctrl+Shift+B` runs `Arduino: Compile` from `.vscode/tasks.json`; the
+further tasks compile clean and upload.
+
+Board: `esp32:esp32:esp32` (ESP32 Dev Module). Do **not** select a WROVER/uPesy
+variant, that enables PSRAM and logs `quad_psram: PSRAM ID read error` on every
+boot.
+
+Libraries: `Adafruit NeoPixel`, `DHT sensor library` (pulls
+`Adafruit Unified Sensor`).
+
+## Protocol
+
+Every datagram is one line of `;` separated `KEY=VALUE` pairs on **UDP port
+22000**:
+
+```
+TIME=650922;SEQ=161;MAC=D8:BC:38:FA:EF:20;IP=192.168.1.137;ACTION=SensorReading;SENSOR=0;TEMP=21.30;HUM=45.60;VALID=1
+TIME=650922;SEQ=162;MAC=D8:BC:38:FA:EF:20;IP=192.168.1.137;ACTION=Log;LEVEL=INFO;MSG=alive uptime=650 rssi=-58 power_cycles=0
+```
+
+- `TIME` is the uptime in milliseconds, the server timestamps on receipt.
+- One `SensorReading` is sent per valid sensor every `SEND_INTERVAL_MS`
+  (default 30 s). A failed read is reported as a `Log` warning instead.
+- `Data` messages go to the subnet broadcast address.
+
+## Debug output
+
+Serial console at 115200 baud:
+
+```bash
+./tools/serial_monitor.py            # dump the console
+./tools/serial_monitor.py --reset    # reboot and capture the boot log
+```
+
+Log lines are `[LEVEL] message` on serial and are additionally sent as
+`ACTION=Log` once WiFi is connected (`DEBUG` is serial only by default, see
+`LOG_DEBUG_OVER_UDP` in `Sensor/SensorConfig.h`).
+
+## Local listener (no broker needed)
+
+`tools/sensor_listener.py` verifies the firmware without any server:
+
+```bash
+./tools/sensor_listener.py                    # writes sensor_readings.csv + sensor.log
+./tools/sensor_listener.py --quiet            # no per datagram output
+./tools/sensor_listener.py --port 22000 --csv /tmp/readings.csv
+```
+
+## Configuration
+
+Compile time settings live in `Sensor/SensorConfig.h` (pins, intervals, sensor
+count). WiFi credentials come from `Sensor/secrets.h`, which is git-ignored;
+`Sensor/secrets.h.example` is the template.
+
+## Sensor lockup recovery
+
+The DHT22 occasionally stops answering and only recovers after a power cycle
+(same problem as in `../pi_sensor`). After `DHT_FAILURES_BEFORE_RESET` failed
+reads in a row the firmware switches `PIN_DHT_POWER` off for
+`DHT_POWER_OFF_MS`, turns it back on, waits `DHT_POWER_ON_SETTLE_MS` and
+resumes sampling. The number of power cycles is part of the heartbeat log line.

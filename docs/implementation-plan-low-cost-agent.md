@@ -1,5 +1,8 @@
 # Implementation Plan — Low-Cost Agent
 
+> **Status:** Phase 0 and Phase 1 are implemented (see the commit history).
+> Phase 2 and Phase 3 are still open.
+
 This plan tells an agent how to build the RemoteTemperatureSensor with the
 fewest steps, fewest tokens, and least rework. Rule: **copy and delete, never
 rewrite.**
