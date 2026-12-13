@@ -3,10 +3,12 @@
  *
  * Reads up to two DHT22 sensors and broadcasts the values as UDP
  * KEY=VALUE;... datagrams to the server. A NeoPixel shows the device state,
- * an optional plain LED mirrors it.
+ * an optional plain LED mirrors it. A small HTTP server on port 80 shows the
+ * state and accepts additional UDP targets and WLAN credentials, which are
+ * persisted in NVS.
  *
  * Derived from the UselessPope-RemoteButton project; the WiFi handling, the
- * UDP message format and the LED code were reused from there.
+ * UDP message format and the message layout were reused from there.
  *
  * See docs/plan.md, docs/pinning.md and docs/implementation-plan-low-cost-agent.md
  */
@@ -25,11 +27,8 @@
 #include "StatusLed.h"
 #include "SendAction.h"
 #include "MultiWiFi.h"
-
-// Phase 3 (config return path) uses these, kept compiled so the modules stay
-// in sync with the RemoteButton origin.
-#include "LedCommandSequence.h"
-#include "CommandClient.h"
+#include "DeviceConfig.h"
+#include "ConfigServer.h"
 
 namespace {
 
@@ -56,26 +55,36 @@ namespace {
 Adafruit_NeoPixel neopixel( 1, PIN_NEOPIXEL );
 StatusLed status_led( neopixel );
 DhtReader dht;
+DeviceConfig device_config;
 
 std::optional<MultiWiFi> multi_wifi;
 std::optional<SendAction> send_action;
+
+ConfigServer config_server( device_config, dht, send_action );
 
 bool wifi_connected = false;
 unsigned long next_wifi_attempt = 0;
 unsigned long next_send = 0;
 
 /*
- * Connects to the first reachable network from secrets.h. Blocks for the
- * duration of one attempt (a few seconds), which is fine during setup and
- * during the retry window.
+ * Connects to the first reachable network. The compile time networks from
+ * secrets.h are tried in order, then the runtime ones added over HTTP.
+ * Blocks for the duration of one attempt, which is fine during setup and in
+ * the retry window.
  */
 bool connect_wifi()
 {
   multi_wifi.emplace();
 
-  for( unsigned i = 0; i < SENSOR_MAX_WIFI_NETWORKS && i < sizeof( WIFI_NETWORKS ) / sizeof( WIFI_NETWORKS[0] ); i++ )
+  for( const auto & network : WIFI_NETWORKS )
   {
-    multi_wifi->add( WIFI_NETWORKS[i].ssid, WIFI_NETWORKS[i].pass );
+    multi_wifi->add( network.ssid, network.pass );
+  }
+
+  for( unsigned i = 0; i < device_config.wlan_count(); i++ )
+  {
+    multi_wifi->add( device_config.wlan( i ).ssid.c_str(),
+                     device_config.wlan( i ).pass.c_str() );
   }
 
   WiFi.mode( WIFI_STA );
@@ -91,6 +100,46 @@ bool connect_wifi()
   Serial.print( "mac:  " ); Serial.println( WiFi.macAddress() );
 
   return true;
+}
+
+/*
+ * The constructor caches IP and MAC, so this must run after connecting, and
+ * has to be re-run after a reconnect.
+ */
+void start_send_action()
+{
+  send_action.emplace();
+
+  for( unsigned i = 0; i < device_config.target_count(); i++ )
+  {
+    IPAddress ip;
+
+    if( ip.fromString( device_config.target( i ) ) )
+    {
+      send_action->add_server_ip( ip );
+    }
+  }
+
+  for( const auto & ip : send_action->targets() )
+  {
+    Serial.print( "  target " );
+    Serial.print( ip.toString() );
+    Serial.print( ":" );
+    Serial.println( UDP_PORT );
+  }
+
+  LOG.set_sink( []( Logger::Level level, const String & message ) {
+    if( send_action )
+    {
+      send_action->send_log( Logger::level_name( level ), message );
+    }
+  } );
+}
+
+void stop_send_action()
+{
+  LOG.set_sink( nullptr );
+  send_action.reset();
 }
 
 void send_pending_readings()
@@ -161,7 +210,9 @@ void setup()
   Serial.begin( SERIAL_BAUD );
   delay( 200 );
 
-  LOG.info( String( "boot, reset reason: " ) + reset_reason_name( esp_reset_reason() ) );
+  const String reset_reason = reset_reason_name( esp_reset_reason() );
+
+  LOG.info( String( "boot, reset reason: " ) + reset_reason );
 
   neopixel.begin();
   status_led.begin();
@@ -169,21 +220,20 @@ void setup()
 
   dht.begin();
 
+  // runtime config has to be loaded before connecting: it may contain the only
+  // reachable network
+  device_config.begin();
+
   status_led.set_state( StatusLed::State::WIFI_CONNECTING );
 
   wifi_connected = connect_wifi();
 
   if( wifi_connected )
   {
-    // the constructor caches IP and MAC, so it must be created after connect
-    send_action.emplace();
+    start_send_action();
 
-    LOG.set_sink( []( Logger::Level level, const String & message ) {
-      if( send_action )
-      {
-        send_action->send_log( Logger::level_name( level ), message );
-      }
-    } );
+    config_server.set_reset_reason( reset_reason );
+    config_server.begin();
 
     LOG.info( "server targets ready" );
 
@@ -210,14 +260,8 @@ void loop()
 
     if( wifi_connected )
     {
-      send_action.emplace();
-
-      LOG.set_sink( []( Logger::Level level, const String & message ) {
-        if( send_action )
-        {
-          send_action->send_log( Logger::level_name( level ), message );
-        }
-      } );
+      start_send_action();
+      config_server.begin();
 
       LOG.info( "wifi connected after retry" );
       next_send = now;
@@ -231,8 +275,10 @@ void loop()
   if( wifi_connected && WiFi.status() != WL_CONNECTED )
   {
     wifi_connected = false;
-    send_action.reset();
-    LOG.set_sink( nullptr );
+
+    config_server.stop();
+    stop_send_action();
+
     LOG.error( "wifi connection lost" );
     next_wifi_attempt = now + WIFI_RETRY_INTERVAL_MS;
   }
@@ -243,6 +289,11 @@ void loop()
   {
     next_send = now + SEND_INTERVAL_MS;
     send_pending_readings();
+  }
+
+  if( wifi_connected )
+  {
+    config_server.run();
   }
 
   update_status_led();

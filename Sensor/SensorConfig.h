@@ -63,6 +63,11 @@ constexpr unsigned long DHT_POWER_OFF_MS = 2000;
 // Time the sensor needs after power on before it can be read
 constexpr unsigned long DHT_POWER_ON_SETTLE_MS = 2000;
 
+// -------------------------------------------------------------- http config
+
+// admin interface (status page + config actions)
+constexpr unsigned WEB_SERVER_PORT = 80;
+
 // --------------------------------------------------------------- networking
 
 // UDP port of the server (same as the UselessPope-Broker ButtonListener)

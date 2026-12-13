@@ -36,6 +36,9 @@ public:
   SendAction();
 
   void add_server_ip( const IPAddress & address );
+  void remove_server_ip( const IPAddress & address );
+
+  const std::set<IPAddress> & targets() const { return server_ips; }
 
   unsigned target_count() const { return server_ips.size(); }
   unsigned long failed_count() const { return failed; }

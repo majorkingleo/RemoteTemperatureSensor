@@ -183,63 +183,58 @@ Proposal:
 
 "Server confirmed" requires the broker to send something back (a UDP ACK or a
 TCP registration like the existing `CommandClient`). Without that, the LED can
-only show WiFi state, not server state.
+only show WiFi state, not server state. Not implemented: the LED shows WiFi
+state and sensor errors.
 
-## Return path / server config
+## Return path / server config (implemented)
 
-The RemoteButton already has a return path:
+The RemoteButton had a hand written TCP server on port 80 (`CommandClient`) that
+scanned incoming lines for `Command=Value`. For the sensor that is replaced by
+the ESP32 `WebServer` library, which routes paths and parses query parameters -
+less code, no custom protocol.
 
-- The board runs a TCP server on port 80 (`CommandClient`).
-- A client sends an HTTP request such as
-  `GET /index.php?SetButtonPressedLights=FF00000064...`
-- The board parses `SetButtonPressedLights=` / `SetButtonReleasedLights=`,
-  plays the `RRGGBBDDDD` sequence on the NeoPixel, and replies `OK`.
-- The board also adds the client's IP to its UDP target list, so that server
-  receives future UDP messages too.
+Currently implemented endpoints:
 
-For the sensor we can reuse this pattern:
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /` | HTML status page: device state, sensors, UDP targets, WLANs, add/remove forms |
+| `GET /config` | config actions, answers `303` back to `/` |
+| `GET /status` | the same state as JSON, for scripts |
 
-- Use the same port 80 HTTP server for config changes, so configuration is done
-  by normal HTTP requests (no second protocol).
-- Config commands stay simple and work in query strings, e.g.:
-  - `GET /config?AddTargetIP=192.168.1.10`
-  - `GET /config?AddWlan=MyWiFi|secret`
-- Keep UDP broadcast as the default target, and add explicit targets when a
-  server connects (server learning, like RemoteButton).
+Config actions (all `GET`, so `curl`/`wget` and browser forms both work):
 
-### Optional admin interface
+```
+/config?AddTargetIP=192.168.1.10
+/config?DelTargetIP=192.168.1.10
+/config?AddWlanSsid=MyWiFi&AddWlanPass=secret
+/config?AddWlan=MyWiFi%7Csecret          (the '|' separator, url encoded)
+/config?DelWlan=MyWiFi
+```
 
-Because config goes over HTTP, a small admin page can be served by the ESP32
-itself:
+Scope kept deliberately small: add and remove explicit UDP targets (IP only, no
+port, no interval) and add/remove WLAN credentials. Remove exists because a
+typo would otherwise occupy a slot forever.
 
-- `GET /` → minimal HTML page listing current targets and WLANs, with forms to
-  add new ones.
-- The forms submit to `/config?AddTargetIP=...` / `/config?AddWlan=...`, which
-  the existing command parser handles.
-- Keep the page tiny (embedded `PROGMEM` string) — the ESP32 has limited flash
-  and RAM.
+Behaviour:
 
-This requires extending the RemoteButton `CommandClient`: today it only scans
-incoming lines for `Command=Value` substrings and answers `OK`. To serve an HTML
-page and route `/` vs `/config`, it needs a minimal path check before command
-parsing.
-
-Why HTTP config makes sense:
-
-- Reuses the existing return path; works from a browser, `curl`, `wget`, or the
-  broker.
-- The broker or any client can reconfigure the sensor with the same requests.
+- The compile time entries from `secrets.h` (`WIFI_NETWORKS`, `SERVER_TARGETS`)
+  are read-only and are shown as `compiled` in the UI; the runtime entries are
+  shown as `nvs`.
+- Adding a target while connected takes effect immediately (the sender picks it
+  up without a reboot); adding a WLAN becomes effective on the next connect
+  attempt.
+- Nothing is learned implicitly - the browser IP is not added automatically, it
+  has to be configured.
 
 Caveats:
 
 - UDP broadcast to port 22000 already reaches the listener on a single subnet;
   explicit targets are mainly needed when the server is on another subnet or
   data must go to one specific host.
-- No auth on the config endpoint (same as RemoteButton); add a token later if
-  needed.
-
-Decision: config channel is HTTP on port 80 (same as the LED commands). The
-admin page is an optional second step; v1 can use `curl`/`wget` or the broker.
+- No auth on the config endpoint. Anyone in the LAN can add a target or a WLAN.
+  A token can be added later if needed.
+- The page is built into a `String` per request (~4 KB transiently). Measured
+  cost of the whole feature: ~56 KB flash, ~0.5 KB static RAM.
 
 ## Config / persistence (NVS)
 

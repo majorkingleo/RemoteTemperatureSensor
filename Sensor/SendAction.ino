@@ -17,6 +17,11 @@ void SendAction::add_server_ip( const IPAddress & address )
   server_ips.insert( address );
 }
 
+void SendAction::remove_server_ip( const IPAddress & address )
+{
+  server_ips.erase( address );
+}
+
 SendAction::SendAction()
 : localIP( WiFi.localIP().toString() ),
   macAddress( WiFi.macAddress() )

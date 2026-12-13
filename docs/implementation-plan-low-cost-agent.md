@@ -1,7 +1,7 @@
 # Implementation Plan — Low-Cost Agent
 
-> **Status:** Phase 0 and Phase 1 are implemented (see the commit history).
-> Phase 2 and Phase 3 are still open.
+> **Status:** Phase 0, Phase 1 and Phase 3 are implemented (see the commit
+> history). Phase 2 (broker integration) is still open.
 
 This plan tells an agent how to build the RemoteTemperatureSensor with the
 fewest steps, fewest tokens, and least rework. Rule: **copy and delete, never
@@ -55,8 +55,10 @@ In `Sensor/`:
 - **Delete** `Button.h`, `Button.ino`, `CountButton.h` (no button).
 - **Delete** `CommandSetButtonPressedLights.*` unless the LED should blink on
   events; the NeoPixel state machine in `Sensor.ino` can set colors directly.
-- **Keep** `MultiWiFi.*`, `SendAction.*`, `CommandClient.*`,
-  `LedCommandSequence.*` (needed again in Phase 3).
+- **Keep** `MultiWiFi.*`, `SendAction.*`.
+- `CommandClient.*` and `LedCommandSequence.*` were dropped in Phase 3: the
+  ESP32 `WebServer` library replaced the hand written server, and the LED is a
+  state display, not a programmable sequence.
 - Rename `RemoteButton.ino` → `Sensor.ino`.
 
 ### 1.2 Add files
@@ -66,7 +68,7 @@ In `Sensor/`:
 | `Sensor/Sensor.ino` | `setup()` / `loop()`: WiFi, DHT22 reads, UDP send, LED state machine |
 | `Sensor/secrets.h` | `#define WIFI_SSID_1 ...` / `#define WIFI_PASS_1 ...` (git-ignored) |
 | `Sensor/SensorConfig.h` | Pin numbers, broadcast interval, sensor count, port 22000 |
-| `Sensor/DhtReader.h` | Thin wrapper around the Adafruit DHT library (non-blocking-ish, retry + valid flag) |
+| `Sensor/DhtReader.h` | Own DHT22 bit banging (µs timeouts, retry, power cycle, diagnostics) |
 
 ### 1.3 `Sensor.ino` behavior
 
@@ -185,55 +187,60 @@ Phase 2 is done when readings are visible in the DB.
 
 ---
 
-## Phase 3 — config return path (optional, last)
+## Phase 3 — config return path (implemented)
 
-Load the `remote-button-architecture` skill again.
+Status: implemented. The hand written `CommandClient` was replaced by the ESP32
+`WebServer` library instead of extending it — path routing and query parsing
+come for free, and dropping `CommandClient`/`LedCommandSequence` pays for most
+of the flash the web server needs.
 
-### 3.1 Extend `CommandClient`
+### 3.1 Files
 
-Reuse the RemoteButton port-80 server. Add a minimal path check before the
-existing `Command=Value` scan:
+| File | Purpose |
+|------|---------|
+| `Sensor/DeviceConfig.h/.ino` | NVS backed runtime WLAN + target lists, validation, add/remove |
+| `Sensor/ConfigServer.h/.ino` | `WebServer` on port 80: `/` status page, `/config` actions, `/status` JSON |
+| `Sensor/Sensor.ino` | merges compile time and runtime config when connecting/sending |
 
-- `GET /` → serve a tiny HTML admin page (embedded `PROGMEM` string) later.
-- `GET /config?...` → parse config commands.
-
-### 3.2 Config commands (final set)
+### 3.2 Endpoints
 
 ```
-AddTargetIP=<ip>            # add explicit UDP server target (unicast)
-AddWlan=<ssid>|<password>   # add WiFi credentials at runtime
+GET /          status page (device, sensors, targets, wlans, forms)
+GET /status    same state as JSON
+GET /config    303 redirect back to /
 ```
 
-Both append to lists; no interval/port config.
+### 3.3 Config commands (final set)
 
-### 3.3 Persist with `Preferences` (NVS)
+```
+AddTargetIP=<ip>            # add explicit UDP target (unicast, IP only)
+DelTargetIP=<ip>            # remove a runtime target
+AddWlanSsid=<ssid>&AddWlanPass=<pass>
+AddWlan=<ssid>|<password>   # same, for scripts (url encode the '|')
+DelWlan=<ssid>              # remove a runtime wlan
+```
 
-Store under namespace `"sensor"`:
+No interval/port config, no sensor count config.
 
-- `target_ip_<n>`, `target_count`
-- `wlan_ssid_<n>`, `wlan_pass_<n>`, `wlan_count`
+### 3.4 Persistence (NVS)
 
-Write only when a command changes a value. On boot, load these and merge with
-`secrets.h` (compile-time entries first, runtime entries appended).
+Namespace `"sensor"`:
 
-### 3.4 Optional admin page
+- `target_count`, `target_ip_<n>` (max 8)
+- `wlan_count`, `wlan_ssid_<n>`, `wlan_pass_<n>` (max 8)
 
-Only after 3.1–3.3 work. `GET /` returns a minimal HTML form that submits to
-`/config?AddTargetIP=...` and `/config?AddWlan=...`.
+`Preferences` only writes when a value changes, so flash wear stays negligible.
+Stale keys above the current count are removed when a list shrinks.
 
----
+### 3.5 Measured cost
 
-## Cost-saving rules for the agent
+| | flash | static RAM |
+|---|---|---|
+| Phase 1 | 924,237 B | 48,328 B |
+| Phase 3 | 981,405 B | 48,816 B |
+| delta | +57 KB | +0.5 KB |
 
-1. **Copy first.** Start from `Sensor/` (Phase 0), not from scratch.
-2. **Libraries over ports.** Adafruit DHT + Adafruit NeoPixel; no STM32 port.
-3. **One protocol.** UDP `KEY=VALUE;...` for data, HTTP `Command=Value` for
-   config. Do not invent a second format.
-4. **Python before C++.** Validate the firmware against `sensor_listener.py`
-   before changing the broker.
-5. **One broker change.** New `SENSOR_READING` struct + one `ACTION` dispatch
-   branch. No new thread, no archive table for v2.
-6. **Defer the admin page.** It is the last, optional step; `curl`/`wget` can
-   drive the config commands until then.
-7. **Load skills lazily.** Only read a `.pi/skills/*/SKILL.md` when editing that
-   repo or subsystem.
+Still 74% of the 1.28 MB app partition, ~278 KB heap free. Switching the
+partition scheme to `no_ota` (2 MB app) would drop that to ~47% if it ever gets
+tight.
+

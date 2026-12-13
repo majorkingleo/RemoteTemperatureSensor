@@ -10,9 +10,10 @@ handling, the UDP message format and the NeoPixel code were reused from there.
 
 ## Status
 
-Phase 1 (firmware MVP) is implemented: the ESP32 connects to WiFi, samples the
-DHT22 sensors and broadcasts readings and log lines over UDP. Phase 2 (broker
-integration) and Phase 3 (HTTP config return path) are planned only, see
+Phase 1 (firmware MVP) and Phase 3 (HTTP config interface) are implemented: the
+ESP32 connects to WiFi, samples the DHT22 sensors, broadcasts readings and log
+lines over UDP, and serves a small admin page on port 80 for additional UDP
+targets and WLAN credentials. Phase 2 (broker integration) is planned only, see
 [docs/implementation-plan-low-cost-agent.md](docs/implementation-plan-low-cost-agent.md).
 
 ## Documentation
@@ -88,6 +89,40 @@ Log lines are `[LEVEL] message` on serial and `INFO`/`WARN`/`ERROR` are
 additionally sent as `ACTION=Log` once WiFi is connected. `DEBUG` stays on the
 serial console unless `LOG_DEBUG_OVER_UDP` is enabled in `Sensor/SensorConfig.h`.
 
+## Web configuration
+
+The device serves a status page and accepts configuration over HTTP on port 80:
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /` | status page: device, sensors, UDP targets, WLANs, add/remove forms |
+| `GET /status` | the same state as JSON, for scripts |
+| `GET /config` | config actions, answers `303` back to `/` |
+
+```
+http://192.168.1.166/
+
+http://192.168.1.166/config?AddTargetIP=192.168.1.19
+http://192.168.1.166/config?DelTargetIP=192.168.1.19
+http://192.168.1.166/config?AddWlanSsid=MyWiFi&AddWlanPass=secret
+http://192.168.1.166/config?AddWlan=MyWiFi%7Csecret
+http://192.168.1.166/config?DelWlan=MyWiFi
+
+curl -s http://192.168.1.166/status | python3 -m json.tool
+```
+
+- Runtime entries are stored in NVS (`Preferences`, namespace `sensor`) and
+  survive a reboot; max 8 WLANs and 8 targets.
+- Entries from `Sensor/secrets.h` are compile time and read-only, they show up
+  as `compiled` in the page.
+- A target added while connected takes effect immediately; a WLAN is used on the
+  next connect attempt.
+- The browser's IP is **not** added automatically - configure it explicitly.
+- No authentication: anyone on the LAN can change the config.
+
+Cost of the whole feature: ~57 KB flash and ~0.5 KB static RAM (plus ~4 KB heap
+per active HTTP request).
+
 ## Local listener (no broker needed)
 
 `tools/sensor_listener.py` verifies the firmware without any server:
@@ -123,9 +158,10 @@ sudo tcpdump -ni any udp port 22000
 ## Configuration
 
 Compile time settings live in `Sensor/SensorConfig.h` (pins, intervals, sensor
-count). WiFi credentials and the explicit UDP targets come from
+count). The bootstrap WiFi credentials and UDP targets come from
 `Sensor/secrets.h`, which is git-ignored; `Sensor/secrets.h.example` is the
-template.
+template. Everything else is added at runtime over HTTP (see
+[Web configuration](#web-configuration)) and stored in NVS.
 
 ```cpp
 constexpr WifiCredential WIFI_NETWORKS[] = {
