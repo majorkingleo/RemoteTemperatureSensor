@@ -53,6 +53,10 @@ public:
 
   void set_reset_reason( const String & reason ) { reset_reason = reason; }
 
+  // provisioning access point: local_ip() reports the softAP address, the page
+  // shows a banner and a successfully added WLAN reboots the device
+  void set_ap_mode( bool on, const String & ssid = "" );
+
 protected:
   WebServer server;
 
@@ -66,6 +70,10 @@ protected:
   // OTA state, shared between the upload callback and the completion handler
   bool ota_started = false;
   bool ota_failed = false;
+
+  // true while the device runs as provisioning access point
+  bool ap_mode = false;
+  String ap_ssid;
 
   // config changes are only accepted while maintenance mode is on, so a stray
   // click cannot change anything
@@ -89,6 +97,7 @@ protected:
 
   static String html_escape( const String & text );
   static bool is_compiled_target( const String & ip );
+  IPAddress local_ip() const;
   String redirect() const;
   String message_page( const String & title, const String & text ) const;
 

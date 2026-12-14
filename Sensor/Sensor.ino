@@ -17,6 +17,7 @@
  */
 
 #include <WiFi.h>
+#include <DNSServer.h>
 #include <esp_system.h>
 #include <Adafruit_NeoPixel.h>
 #include <optional>
@@ -62,6 +63,9 @@ namespace {
   unsigned long boot_button_raw_changed = 0;
   bool          boot_button_pressed = false;
 
+  // millis() when the button went down, 0 while it is up
+  unsigned long boot_button_pressed_since = 0;
+
   void poll_boot_button( unsigned long now )
   {
     const int raw = digitalRead( PIN_BUTTON_BOOT );
@@ -88,6 +92,15 @@ namespace {
     boot_button_pressed = pressed;
 
     LOG.info( pressed ? "boot button pressed" : "boot button released" );
+
+    if( pressed )
+    {
+      boot_button_pressed_since = now;
+    }
+    else
+    {
+      boot_button_pressed_since = 0;
+    }
   }
 }
 
@@ -98,12 +111,133 @@ DeviceConfig device_config;
 
 std::optional<MultiWiFi> multi_wifi;
 std::optional<SendAction> send_action;
+DNSServer dns_server;
 
 ConfigServer config_server( device_config, dht, send_action );
 
 bool wifi_connected = false;
 unsigned long next_wifi_attempt = 0;
 unsigned long next_send = 0;
+
+// provisioning access point
+bool ap_mode = false;
+unsigned long ap_started = 0;
+
+bool has_credentials()
+{
+  const unsigned compiled = sizeof( WIFI_NETWORKS ) / sizeof( WIFI_NETWORKS[0] );
+
+  return compiled > 0 || device_config.wlan_count() > 0;
+}
+
+String ap_ssid()
+{
+  String mac = WiFi.macAddress();
+  mac.replace( ":", "" );
+
+  String ssid = String( AP_SSID_PREFIX ) + "-" + mac.substring( mac.length() - 4 );
+  return ssid;
+}
+
+/*
+ * Fallback access point: either there is no WLAN at all or the BOOT button was
+ * held for AP_BUTTON_HOLD_MS. The normal config page is served over the AP, a
+ * successfully added WLAN reboots the device into STA mode.
+ */
+void start_ap_mode()
+{
+  if( ap_mode )
+  {
+    return;
+  }
+
+  ap_mode = true;
+  ap_started = millis();
+  wifi_connected = false;
+
+  config_server.stop();
+  stop_send_action();
+
+  const String ssid = ap_ssid();
+
+  WiFi.mode( WIFI_AP );
+  WiFi.softAP( ssid.c_str(), AP_PASSWORD );
+
+  dns_server.start( DNS_PORT, "*", WiFi.softAPIP() );
+
+  config_server.set_ap_mode( true, ssid );
+  config_server.begin();
+
+  status_led.set_state( StatusLed::State::PROVISIONING );
+
+  LOG.warn( String( "provisioning AP '" ) + ssid + "' password '" + AP_PASSWORD +
+            "' ip " + WiFi.softAPIP().toString() + " (reboots after " +
+            String( AP_TIMEOUT_MS / 60000 ) + " min)" );
+}
+
+/*
+ * Serial rescue path: 'wlan <ssid>|<password>' adds a network even when the
+ * access point cannot be used.
+ */
+void poll_serial_command()
+{
+  static String line;
+
+  while( Serial.available() )
+  {
+    const char c = (char)Serial.read();
+
+    if( c == '\r' || c == '\n' )
+    {
+      if( line.length() == 0 )
+      {
+        continue;
+      }
+
+      if( line.startsWith( "wlan " ) )
+      {
+        const String value = line.substring( 5 );
+        const int separator = value.indexOf( '|' );
+
+        if( separator <= 0 )
+        {
+          LOG.warn( "serial: use 'wlan <ssid>|<password>'" );
+        }
+        else if( device_config.add_wlan( value.substring( 0, separator ),
+                                         value.substring( separator + 1 ) ) )
+        {
+          LOG.info( String( "serial: wlan '" ) + value.substring( 0, separator ) + "' added" );
+
+          if( ap_mode )
+          {
+            delay( 300 );
+            ESP.restart();
+          }
+          else
+          {
+            next_wifi_attempt = millis();
+          }
+        }
+        else
+        {
+          LOG.warn( "serial: cannot add wlan (already present, list full or too long)" );
+        }
+      }
+      else
+      {
+        LOG.warn( "serial: unknown command" );
+      }
+
+      line = "";
+      continue;
+    }
+
+    if( line.length() < 120 )
+    {
+      line += c;
+    }
+  }
+}
 
 /*
  * Connects to the first reachable network. The compile time networks from
@@ -237,6 +371,12 @@ void send_pending_readings()
 
 void update_status_led()
 {
+  if( ap_mode )
+  {
+    status_led.set_state( StatusLed::State::PROVISIONING );
+    return;
+  }
+
   if( !wifi_connected )
   {
     status_led.set_state( StatusLed::State::WIFI_CONNECTING );
@@ -260,6 +400,8 @@ void setup()
   const String reset_reason = reset_reason_name( esp_reset_reason() );
 
   LOG.info( String( "boot, reset reason: " ) + reset_reason );
+
+  config_server.set_reset_reason( reset_reason );
 
   // GPIO0 is a strapping pin: plain input with pullup, never driven
   pinMode( PIN_BUTTON_BOOT, INPUT_PULLUP );
@@ -290,13 +432,19 @@ void setup()
 
   status_led.set_state( StatusLed::State::WIFI_CONNECTING );
 
+  if( !has_credentials() )
+  {
+    LOG.warn( "no WLAN configured" );
+    start_ap_mode();
+    return;
+  }
+
   wifi_connected = connect_wifi();
 
   if( wifi_connected )
   {
     start_send_action();
 
-    config_server.set_reset_reason( reset_reason );
     config_server.begin();
 
     LOG.info( "server targets ready" );
@@ -317,6 +465,26 @@ void setup()
 void loop()
 {
   const unsigned long now = millis();
+
+  poll_serial_command();
+
+  if( ap_mode )
+  {
+    dns_server.processNextRequest();
+    config_server.run();
+
+    if( ( now - ap_started ) >= AP_TIMEOUT_MS )
+    {
+      LOG.warn( "provisioning timeout, rebooting" );
+      delay( 300 );
+      ESP.restart();
+    }
+
+    poll_boot_button( now );
+    dht.run();
+    status_led.run();
+    return;
+  }
 
   if( !wifi_connected && now >= next_wifi_attempt )
   {
@@ -348,6 +516,17 @@ void loop()
   }
 
   poll_boot_button( now );
+
+  // BOOT button held long enough -> provisioning access point
+  if( !ap_mode && boot_button_pressed && boot_button_pressed_since != 0 &&
+      ( now - boot_button_pressed_since ) >= AP_BUTTON_HOLD_MS )
+  {
+    LOG.info( String( "boot button held for " ) + String( AP_BUTTON_HOLD_MS / 1000 ) +
+              " s, switching to access point mode" );
+
+    boot_button_pressed_since = 0;
+    start_ap_mode();
+  }
 
   dht.run();
 

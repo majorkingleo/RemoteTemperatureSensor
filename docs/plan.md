@@ -265,12 +265,11 @@ Caveats:
 - The page is built into a `String` per request (~4 KB transiently). Measured
   cost of the whole feature: ~56 KB flash, ~0.5 KB static RAM.
 
-## WiFi provisioning without an initial WLAN (planned, not implemented)
+## WiFi provisioning without an initial WLAN (implemented)
 
-Status: design only. Today the device needs at least one network in
-`secrets.h` (`WIFI_NETWORKS`) or in NVS, otherwise `connect_wifi()` fails and
-`loop()` retries every 30 s forever - the web interface is never reachable and
-only a serial reflash helps.
+Status: implemented. Without at least one network the device would retry every
+30 s forever and only a serial reflash would help - the fallback access point
+below removes that dead end.
 
 Solution: a **fallback SoftAP with a captive portal**, plus a serial command as
 the always-available rescue path.
@@ -305,12 +304,11 @@ GPIO0 to ground.
 - Feedback while holding: the NeoPixel shows a provisioning colour (blue), so
   it is visible that the hold is being recognised; after the 5 s the AP starts
   without a reset.
-- The button is not read while already in AP mode.
-
-Already implemented: `PIN_BUTTON_BOOT` with a 30 ms debounce in `loop()`, which
-logs `boot button pressed` / `boot button released` (serial and, once
-connected, also as `ACTION=Log` over UDP). The 5 s hold and the AP switch are
-still to do.
+- `PIN_BUTTON_BOOT` is debounced for 30 ms and logs `boot button pressed` /
+  `boot button released`; the hold time is measured from the press and switches
+  to AP mode at `AP_BUTTON_HOLD_MS` (serial + `ACTION=Log` over UDP).
+- In AP mode the button is still polled for the log lines but no longer
+  triggers anything.
 
 ### Access point
 
@@ -330,7 +328,10 @@ still to do.
   the "add wlan" form (`/config?AddWlanSsid=..&AddWlanPass=..`), which stores
   the credentials with `device_config.add_wlan()` into NVS.
 - After a WLAN was added in AP mode: `ESP.restart()` and boot into STA mode.
-- A banner marks the page as *provisioning mode* while there is no WLAN.
+- A banner marks the page as *provisioning mode* while the AP is up.
+- Unknown URLs answer `302` to the config page while the AP is up, so the
+  phone/laptop captive portal popup appears.
+- The AP switches itself off after `AP_TIMEOUT_MS` (15 min) by rebooting.
 
 ### Serial rescue path
 
@@ -347,10 +348,10 @@ which calls `device_config.add_wlan()` and retries immediately. Works with
 
 | File | Change |
 |------|--------|
-| `Sensor/Sensor.ino` | `has_credentials()`, BOOT button hold detection, `start_ap_mode()` (softAP + DNSServer + `config_server.begin()`), serial command reader, restart after provisioning |
-| `Sensor/ConfigServer.ino` | `local_ip()` helper (`WiFi.softAPIP()` while in AP mode instead of `WiFi.localIP()`), provisioning banner, reboot after adding a WLAN in AP mode |
-| `Sensor/StatusLed.*` | new state `PROVISIONING` (blue) while probing and while the AP is up |
-| `Sensor/SensorConfig.h` | `AP_SSID_PREFIX`, `AP_PASSWORD`, `PIN_BUTTON_BOOT`, `AP_BUTTON_HOLD_MS`, `AP_TIMEOUT_MS` |
+| `Sensor/Sensor.ino` | `has_credentials()`, BOOT button hold detection, `start_ap_mode()` (softAP + DNSServer + `config_server.begin()`), `poll_serial_command()` |
+| `Sensor/ConfigServer.ino` | `local_ip()` helper (`WiFi.softAPIP()` while in AP mode), `set_ap_mode()`, provisioning banner, captive portal redirect, reboot after adding a WLAN in AP mode |
+| `Sensor/StatusLed.*` | new state `PROVISIONING` (blue, blinking) |
+| `Sensor/SensorConfig.h` | `AP_SSID_PREFIX`, `AP_PASSWORD`, `PIN_BUTTON_BOOT`, `AP_BUTTON_HOLD_MS`, `AP_TIMEOUT_MS`, `DNS_PORT` |
 
 `WiFi.softAP()` and `DNSServer` are part of the Arduino-ESP32 core, no new
 dependency.

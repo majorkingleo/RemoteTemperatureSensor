@@ -22,7 +22,8 @@ public:
     WIFI_CONNECTING,
     WIFI_CONNECTED,
     SENSOR_ERROR,
-    SERVER_LOST
+    SERVER_LOST,
+    PROVISIONING
   };
 
 protected:

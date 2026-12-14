@@ -231,7 +231,18 @@ void ConfigServer::begin()
     server.on( "/update", HTTP_POST,
                [this]() { handle_update_done(); },
                [this]() { handle_update_upload(); } );
-    server.onNotFound( [this]() { server.send( 404, "text/plain", "not found" ); } );
+    // in provisioning mode every unknown URL (the OS captive portal probes)
+    // redirects to the config page
+    server.onNotFound( [this]() {
+      if( ap_mode )
+      {
+        server.sendHeader( "Location", "http://" + local_ip().toString() + "/" );
+        server.send( 302, "text/html", redirect() );
+        return;
+      }
+
+      server.send( 404, "text/plain", "not found" );
+    } );
 
     handlers_registered = true;
   }
@@ -239,7 +250,7 @@ void ConfigServer::begin()
   server.begin();
 
   LOG.info( String( "http config on port " ) + String( WEB_SERVER_PORT ) + " http://" +
-            WiFi.localIP().toString() + "/" );
+            local_ip().toString() + "/" );
 }
 
 void ConfigServer::stop()
@@ -373,6 +384,21 @@ void ConfigServer::handle_update_done()
   ESP.restart();
 }
 
+void ConfigServer::set_ap_mode( bool on, const String & ssid )
+{
+  ap_mode = on;
+  ap_ssid = ssid;
+}
+
+/*
+ * While the provisioning AP is up the device has no STA address at all -
+ * WiFi.localIP() reports 0.0.0.0 there.
+ */
+IPAddress ConfigServer::local_ip() const
+{
+  return ap_mode ? WiFi.softAPIP() : WiFi.localIP();
+}
+
 String ConfigServer::redirect() const
 {
   return "<html><body><a href=\"/\">back</a></body></html>";
@@ -430,6 +456,7 @@ void ConfigServer::handle_config()
   }
 
   String result;
+  bool reboot_after_config = false;
 
   // AddWlan=<ssid>|<pass> for scripts, AddWlanSsid/AddWlanPass for the form
   if( server.hasArg( "AddWlan" ) )
@@ -444,12 +471,23 @@ void ConfigServer::handle_config()
     else
     {
       result = add_wlan( value.substring( 0, separator ), value.substring( separator + 1 ) );
+
+      if( result == "ok" && ap_mode )
+      {
+        reboot_after_config = true;
+      }
     }
   }
   else if( server.hasArg( "AddWlanSsid" ) )
   {
     result = add_wlan( server.arg( "AddWlanSsid" ),
                        server.hasArg( "AddWlanPass" ) ? server.arg( "AddWlanPass" ) : "" );
+
+    // provisioned: leave the access point and boot into normal operation
+    if( result == "ok" && ap_mode )
+    {
+      reboot_after_config = true;
+    }
   }
   else if( server.hasArg( "DelWlan" ) )
   {
@@ -506,6 +544,19 @@ void ConfigServer::handle_config()
   {
     server.send( 200, "text/html", message_page( "config", result ) );
     return;
+  }
+
+  if( reboot_after_config )
+  {
+    // close the connection first, then reboot into STA mode
+    server.sendHeader( "Connection", "close" );
+    server.send( 200, "text/html",
+                 message_page( "provisioned", "WLAN stored, the device reboots "
+                                               "and connects to it." ) );
+
+    LOG.info( "wlan provisioned, rebooting" );
+    delay( 500 );
+    ESP.restart();
   }
 
   server.sendHeader( "Location", "/" );
@@ -777,7 +828,7 @@ String ConfigServer::render_page() const
 
   page += "<header><div><h1>" + html_escape( name ) + "</h1>";
   page += "<div class=\"sub\">RemoteTemperatureSensor v" + String( FW_VERSION ) +
-          " &middot; " + WiFi.macAddress() + " &middot; " + WiFi.localIP().toString() + "</div></div>";
+          " &middot; " + WiFi.macAddress() + " &middot; " + local_ip().toString() + "</div></div>";
 
   page += "<div class=\"maint\">";
 
@@ -912,7 +963,8 @@ String ConfigServer::render_state() const
   const unsigned long uptime_s = millis() / 1000;
 
   out += "<div class=\"card\"><h2>device</h2><table>";
-  out += "<tr><td class=\"k\">rssi</td><td>" + String( WiFi.RSSI() ) + " dBm</td></tr>";
+  out += "<tr><td class=\"k\">rssi</td><td>" +
+         ( ap_mode ? String( "-" ) : String( WiFi.RSSI() ) + " dBm" ) + "</td></tr>";
   out += "<tr><td class=\"k\">uptime</td><td>" + String( uptime_s / 3600 ) + " h " +
          String( ( uptime_s / 60 ) % 60 ) + " min " + String( uptime_s % 60 ) + " s</td></tr>";
   out += "<tr><td class=\"k\">reset reason</td><td>" +
@@ -1031,6 +1083,10 @@ String ConfigServer::render_state() const
            badge( "sent " + String( send_action->sent_count() ), "ok" ) + " " +
            badge( "failed " + String( failed ), failed == 0 ? "ok" : "bad" ) + "</p>";
   }
+  else if( ap_mode )
+  {
+    out += "<p>" + badge( "provisioning", "info" ) + " add a WLAN first</p>";
+  }
   else
   {
     out += "<p>" + badge( "not connected", "bad" ) + "</p>";
@@ -1053,7 +1109,7 @@ String ConfigServer::render_state() const
       {
         source = "nvs";
       }
-      else if( ip == IPAddress( (uint32_t)WiFi.localIP() | ~(uint32_t)WiFi.subnetMask() ) )
+      else if( ip == IPAddress( (uint32_t)local_ip() | ~(uint32_t)WiFi.subnetMask() ) )
       {
         source = "broadcast";
       }
@@ -1135,7 +1191,7 @@ String ConfigServer::render_json() const
   out += "{\"firmware\":\"" + String( FW_VERSION ) + "\"";
   out += ",\"name\":\"" + config.effective_name( WiFi.macAddress() ) + "\"";
   out += ",\"mac\":\"" + WiFi.macAddress() + "\"";
-  out += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
+  out += ",\"ip\":\"" + local_ip().toString() + "\"";
   out += ",\"rssi\":" + String( WiFi.RSSI() );
   out += ",\"uptime_s\":" + String( millis() / 1000 );
   out += ",\"reset_reason\":\"" + reset_reason + "\"";

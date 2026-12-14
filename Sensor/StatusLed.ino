@@ -22,6 +22,7 @@ bool StatusLed::is_blinking( State state )
   {
     case State::SENSOR_ERROR:
     case State::SERVER_LOST:
+    case State::PROVISIONING:
       return true;
 
     case State::BOOT:
@@ -55,6 +56,7 @@ void StatusLed::set_state( State state_ )
     case State::WIFI_CONNECTED:  Serial.println( "wifi connected" ); break;
     case State::SENSOR_ERROR:    Serial.println( "sensor error" ); break;
     case State::SERVER_LOST:     Serial.println( "server lost" ); break;
+    case State::PROVISIONING:    Serial.println( "provisioning ap" ); break;
   }
 }
 
@@ -93,6 +95,7 @@ void StatusLed::apply( bool on )
       case State::WIFI_CONNECTED:  red =   0; green = 100; blue =   0; break;  // green
       case State::SENSOR_ERROR:    red = 100; green =   0; blue = 100; break;  // magenta
       case State::SERVER_LOST:     red = 100; green =   0; blue =   0; break;  // red
+      case State::PROVISIONING:    red =   0; green =  30; blue = 100; break;  // blue
     }
   }
 

@@ -30,6 +30,24 @@ constexpr unsigned PIN_BUTTON_BOOT = 0;
 // Debounce time for the boot button
 constexpr unsigned long BUTTON_DEBOUNCE_MS = 30;
 
+// ------------------------------------------------------- provisioning AP
+
+// SSID of the fallback access point: <prefix>-<last 4 hex digits of the MAC>
+constexpr const char *AP_SSID_PREFIX = "Sensor";
+
+// WPA2 passphrase of the fallback access point (at least 8 characters, no
+// open AP)
+constexpr const char *AP_PASSWORD = "configureme";
+
+// Holding the BOOT button this long switches to access point mode
+constexpr unsigned long AP_BUTTON_HOLD_MS = 5000;
+
+// The access point reboots into normal operation after this time
+constexpr unsigned long AP_TIMEOUT_MS = 15ul * 60ul * 1000ul;
+
+// DNS port of the captive portal
+constexpr uint16_t DNS_PORT = 53;
+
 // DHT22 power reset line (MOSFET/relay low side switch).
 // HIGH = sensor powered on, LOW = sensor powered off.
 constexpr unsigned PIN_DHT_POWER = 16;

@@ -256,20 +256,43 @@ Requirements and behaviour:
   serial reflash. There is no signature check either; only upload from a
   trusted network.
 
-## BOOT button
+## Provisioning access point
 
-The BOOT button on the Dev Kit (GPIO0) is read as an input with pullup and
-debounced for 30 ms. Pressing it only logs for now:
+If the device has **no WLAN configured at all** (nothing in `secrets.h`, nothing
+in NVS) or the **BOOT button is held for 5 seconds**, it starts its own access
+point:
+
+```
+SSID:      Sensor-<last 4 hex digits of the MAC>   (AP_SSID_PREFIX in SensorConfig.h)
+password:  configureme                             (AP_PASSWORD)
+IP:        192.168.4.1                             (DNS redirects everything there)
+```
+
+The NeoPixel blinks blue while the AP is up. Open `http://192.168.4.1/`, unlock
+maintenance mode, enter the WLAN under *add wlan* - the device stores it in NVS
+and reboots into normal operation. The AP switches itself off after 15 minutes
+(`AP_TIMEOUT_MS`) by rebooting, so it cannot stay open forever.
+
+The BOOT button (GPIO0) also logs every press:
 
 ```
 [INFO] boot button pressed
 [INFO] boot button released
 ```
 
-(serial and, once WiFi is up, also as `ACTION=Log` over UDP). It will later
-trigger the provisioning access point, see
-[docs/plan.md](docs/plan.md). Do not hold it while powering the board on -
-GPIO0 is a strapping pin, LOW at reset enters the ROM flash mode.
+Do not hold it while powering the board on - GPIO0 is a strapping pin, LOW at
+reset enters the ROM flash mode.
+
+### Serial rescue
+
+While the device is running (connected, retrying or in AP mode) it accepts one
+line on the 115200 console:
+
+```
+wlan MyWiFi|secret
+```
+
+which adds the network to NVS and reconnects (or reboots out of the AP).
 
 ## Local listener (no broker needed)
 
