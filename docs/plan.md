@@ -307,6 +307,11 @@ GPIO0 to ground.
   without a reset.
 - The button is not read while already in AP mode.
 
+Already implemented: `PIN_BUTTON_BOOT` with a 30 ms debounce in `loop()`, which
+logs `boot button pressed` / `boot button released` (serial and, once
+connected, also as `ACTION=Log` over UDP). The 5 s hold and the AP switch are
+still to do.
+
 ### Access point
 
 - SSID: `Sensor-<last 3 bytes of the MAC>` (prefix `AP_SSID_PREFIX`).

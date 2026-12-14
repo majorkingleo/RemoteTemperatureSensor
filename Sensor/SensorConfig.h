@@ -22,6 +22,14 @@ constexpr unsigned PIN_LED = 33;
 constexpr unsigned PIN_DHT22_0 = 4;
 constexpr unsigned PIN_DHT22_1 = 23;
 
+// BOOT button of the Dev Kit (GPIO0, button pulls it to GND).
+// NOTE: GPIO0 is a strapping pin - LOW at reset enters the ROM flash mode,
+// so this pin is only read as an input after boot and never driven.
+constexpr unsigned PIN_BUTTON_BOOT = 0;
+
+// Debounce time for the boot button
+constexpr unsigned long BUTTON_DEBOUNCE_MS = 30;
+
 // DHT22 power reset line (MOSFET/relay low side switch).
 // HIGH = sensor powered on, LOW = sensor powered off.
 constexpr unsigned PIN_DHT_POWER = 16;

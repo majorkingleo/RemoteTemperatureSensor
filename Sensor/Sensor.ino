@@ -55,6 +55,42 @@ namespace {
   }
 }
 
+namespace {
+
+  // debounce state of the BOOT button
+  int           boot_button_raw = HIGH;
+  unsigned long boot_button_raw_changed = 0;
+  bool          boot_button_pressed = false;
+
+  void poll_boot_button( unsigned long now )
+  {
+    const int raw = digitalRead( PIN_BUTTON_BOOT );
+
+    if( raw != boot_button_raw )
+    {
+      boot_button_raw = raw;
+      boot_button_raw_changed = now;
+      return;
+    }
+
+    if( ( now - boot_button_raw_changed ) < BUTTON_DEBOUNCE_MS )
+    {
+      return;
+    }
+
+    const bool pressed = ( raw == LOW );
+
+    if( pressed == boot_button_pressed )
+    {
+      return;
+    }
+
+    boot_button_pressed = pressed;
+
+    LOG.info( pressed ? "boot button pressed" : "boot button released" );
+  }
+}
+
 Adafruit_NeoPixel neopixel( 1, PIN_NEOPIXEL );
 StatusLed status_led( neopixel );
 DhtReader dht;
@@ -225,6 +261,11 @@ void setup()
 
   LOG.info( String( "boot, reset reason: " ) + reset_reason );
 
+  // GPIO0 is a strapping pin: plain input with pullup, never driven
+  pinMode( PIN_BUTTON_BOOT, INPUT_PULLUP );
+  boot_button_raw = digitalRead( PIN_BUTTON_BOOT );
+  boot_button_raw_changed = millis();
+
   neopixel.begin();
   status_led.begin();
   status_led.set_state( StatusLed::State::BOOT );
@@ -305,6 +346,8 @@ void loop()
     LOG.error( "wifi connection lost" );
     next_wifi_attempt = now + WIFI_RETRY_INTERVAL_MS;
   }
+
+  poll_boot_button( now );
 
   dht.run();
 

@@ -256,6 +256,21 @@ Requirements and behaviour:
   serial reflash. There is no signature check either; only upload from a
   trusted network.
 
+## BOOT button
+
+The BOOT button on the Dev Kit (GPIO0) is read as an input with pullup and
+debounced for 30 ms. Pressing it only logs for now:
+
+```
+[INFO] boot button pressed
+[INFO] boot button released
+```
+
+(serial and, once WiFi is up, also as `ACTION=Log` over UDP). It will later
+trigger the provisioning access point, see
+[docs/plan.md](docs/plan.md). Do not hold it while powering the board on -
+GPIO0 is a strapping pin, LOW at reset enters the ROM flash mode.
+
 ## Local listener (no broker needed)
 
 `tools/sensor_listener.py` verifies the firmware without any server:
