@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileCopyrightText: 2026 Martin Oberzalek
 
-#ifndef DHT_READER_H
-#define DHT_READER_H
+#pragma once
 
 #include <Arduino.h>
 
@@ -170,5 +169,3 @@ protected:
   // one 40 bit transaction, reports where it failed in 'reading'
   static Result read_raw( unsigned pin, Reading &reading );
 };
-
-#endif

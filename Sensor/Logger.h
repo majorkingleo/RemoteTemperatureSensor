@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileCopyrightText: 2026 Martin Oberzalek
 
-#ifndef LOGGER_H
-#define LOGGER_H
+#pragma once
 
 #include <Arduino.h>
 
@@ -50,5 +49,3 @@ public:
 };
 
 extern Logger LOG;
-
-#endif

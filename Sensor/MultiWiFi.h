@@ -1,5 +1,4 @@
-#ifndef MULTIWIFI_H_
-#define MULTIWIFI_H_
+#pragma once
 
 // copied and modified from:
 // https://github.com/arduino-libraries/Arduino_MultiWiFi
@@ -34,5 +33,3 @@ public:
 private:
     bool is_connection_in_progress( uint8_t status ) const;
 };
-
-#endif

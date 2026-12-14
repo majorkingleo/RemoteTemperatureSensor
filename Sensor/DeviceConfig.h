@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileCopyrightText: 2026 Martin Oberzalek
 
-#ifndef DEVICE_CONFIG_H
-#define DEVICE_CONFIG_H
+#pragma once
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -131,5 +130,3 @@ protected:
   void save_sensors();
   void save_reference( unsigned index );
 };
-
-#endif

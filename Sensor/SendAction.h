@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileCopyrightText: 2026 Martin Oberzalek
 
-#ifndef SEND_ACTION_H
-#define SEND_ACTION_H
+#pragma once
 
 #include <WiFiUdp.h>
 #include <WiFiType.h>
@@ -68,5 +67,3 @@ protected:
 
   bool send_line( const String & line );
 };
-
-#endif

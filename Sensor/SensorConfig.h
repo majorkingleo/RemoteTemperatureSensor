@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileCopyrightText: 2026 Martin Oberzalek
 
-#ifndef SENSOR_CONFIG_H
-#define SENSOR_CONFIG_H
+#pragma once
 
 /*
  * Compile time configuration for the RemoteTemperatureSensor.
@@ -111,5 +110,3 @@ constexpr unsigned long SERIAL_BAUD = 115200;
 // what the device does right now and are only useful on the serial console,
 // while INFO/WARN/ERROR carry the operational state and are always sent.
 constexpr bool LOG_DEBUG_OVER_UDP = false;
-
-#endif

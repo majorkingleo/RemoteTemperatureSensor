@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileCopyrightText: 2026 Martin Oberzalek
 
-#ifndef CONFIG_SERVER_H
-#define CONFIG_SERVER_H
+#pragma once
 
 #include <Arduino.h>
 #include <WebServer.h>
@@ -103,5 +102,3 @@ protected:
   String badge( const String & text, const char *kind ) const;
   String sensor_controls( unsigned sensor ) const;
 };
-
-#endif
