@@ -48,9 +48,9 @@ void DeviceConfig::begin()
 
   String offsets;
 
-  for( unsigned i = 0; i < SENSOR_COUNT; i++ )
+  for( unsigned i = 0; i < temp_references.size(); i++ )
   {
-    if( reference_set[i] )
+    if( temp_references[i].set )
     {
       offsets += String( " " ) + String( i ) + ":" +
                  String( temp_offset( i ), 2 ) + "C";
@@ -71,18 +71,22 @@ void DeviceConfig::load()
 
   device_name = prefs.getString( "name", "" );
 
-  for( unsigned i = 0; i < SENSOR_COUNT; i++ )
-  {
-    reference_set[i] = prefs.isKey( ref_value_key( i ).c_str() ) &&
-                       prefs.isKey( ref_raw_key( i ).c_str() );
+  temp_references.assign( SENSOR_COUNT, TempReference() );
 
-    if( !reference_set[i] )
+  for( unsigned i = 0; i < temp_references.size(); i++ )
+  {
+    TempReference &reference = temp_references[i];
+
+    reference.set = prefs.isKey( ref_value_key( i ).c_str() ) &&
+                    prefs.isKey( ref_raw_key( i ).c_str() );
+
+    if( !reference.set )
     {
       continue;
     }
 
-    reference_value[i] = prefs.getFloat( ref_value_key( i ).c_str(), 0 );
-    reference_raw[i] = prefs.getFloat( ref_raw_key( i ).c_str(), 0 );
+    reference.value = prefs.getFloat( ref_value_key( i ).c_str(), 0 );
+    reference.raw = prefs.getFloat( ref_raw_key( i ).c_str(), 0 );
   }
 
   password_hash = prefs.getString( "pw_hash", "" );
@@ -256,17 +260,17 @@ void DeviceConfig::save_sensors()
 
 bool DeviceConfig::has_temp_reference( unsigned index ) const
 {
-  return index < SENSOR_COUNT && reference_set[index];
+  return index < temp_references.size() && temp_references[index].set;
 }
 
 float DeviceConfig::temp_reference( unsigned index ) const
 {
-  return has_temp_reference( index ) ? reference_value[index] : 0.0f;
+  return has_temp_reference( index ) ? temp_references[index].value : 0.0f;
 }
 
 float DeviceConfig::temp_reference_raw( unsigned index ) const
 {
-  return has_temp_reference( index ) ? reference_raw[index] : 0.0f;
+  return has_temp_reference( index ) ? temp_references[index].raw : 0.0f;
 }
 
 float DeviceConfig::temp_offset( unsigned index ) const
@@ -276,18 +280,19 @@ float DeviceConfig::temp_offset( unsigned index ) const
     return 0.0f;
   }
 
-  return reference_value[index] - reference_raw[index];
+  const TempReference &reference = temp_references[index];
+  return reference.value - reference.raw;
 }
 
-bool DeviceConfig::set_temp_reference( unsigned index, float reference, float raw )
+bool DeviceConfig::set_temp_reference( unsigned index, float reference_value, float raw )
 {
-  if( index >= SENSOR_COUNT )
+  if( index >= temp_references.size() )
   {
     return false;
   }
 
   // plausible range for a DHT22 plus some headroom
-  if( isnan( reference ) || reference < -60.0f || reference > 125.0f )
+  if( isnan( reference_value ) || reference_value < -60.0f || reference_value > 125.0f )
   {
     return false;
   }
@@ -297,9 +302,11 @@ bool DeviceConfig::set_temp_reference( unsigned index, float reference, float ra
     return false;
   }
 
-  reference_value[index] = reference;
-  reference_raw[index] = raw;
-  reference_set[index] = true;
+  TempReference &reference = temp_references[index];
+
+  reference.value = reference_value;
+  reference.raw = raw;
+  reference.set = true;
 
   save_reference( index );
   return true;
@@ -307,14 +314,12 @@ bool DeviceConfig::set_temp_reference( unsigned index, float reference, float ra
 
 void DeviceConfig::clear_temp_reference( unsigned index )
 {
-  if( index >= SENSOR_COUNT )
+  if( index >= temp_references.size() )
   {
     return;
   }
 
-  reference_set[index] = false;
-  reference_value[index] = 0;
-  reference_raw[index] = 0;
+  temp_references[index] = TempReference();
 
   if( available )
   {
@@ -325,13 +330,15 @@ void DeviceConfig::clear_temp_reference( unsigned index )
 
 void DeviceConfig::save_reference( unsigned index )
 {
-  if( !available )
+  if( !available || index >= temp_references.size() )
   {
     return;
   }
 
-  prefs.putFloat( ref_value_key( index ).c_str(), reference_value[index] );
-  prefs.putFloat( ref_raw_key( index ).c_str(), reference_raw[index] );
+  const TempReference &reference = temp_references[index];
+
+  prefs.putFloat( ref_value_key( index ).c_str(), reference.value );
+  prefs.putFloat( ref_raw_key( index ).c_str(), reference.raw );
 }
 
 void DeviceConfig::set_password_hash( const String & hash )

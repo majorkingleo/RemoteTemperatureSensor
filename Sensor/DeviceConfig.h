@@ -38,6 +38,14 @@ public:
     String pass;
   };
 
+  // One entry per sensor, sized to SENSOR_COUNT in begin().
+  struct TempReference
+  {
+    bool set = false;
+    float value = 0.0f;   // the temperature the user measured
+    float raw = 0.0f;     // what the sensor reported at that moment
+  };
+
   static constexpr unsigned MAX_WLANS = 8;
   static constexpr unsigned MAX_TARGETS = 8;
   static constexpr unsigned SSID_MAX_LENGTH = 32;
@@ -54,9 +62,7 @@ protected:
   unsigned sensor_mask = 0;
   bool sensor_mask_set = false;
 
-  float reference_value[SENSOR_COUNT] = {};
-  float reference_raw[SENSOR_COUNT] = {};
-  bool reference_set[SENSOR_COUNT] = {};
+  std::vector<TempReference> temp_references;
 
   String password_hash;
 
