@@ -66,6 +66,10 @@ constexpr unsigned DHT_FAILURES_BEFORE_RESET = 3;
 constexpr unsigned DHT_NEVER_ANSWERED_READS = 4;
 constexpr unsigned long DHT_REPROBE_MS = 300000;
 
+// Warn once when power cycling this many times did not bring a sensor back:
+// then the switch is probably not cutting the supply at all.
+constexpr unsigned DHT_POWER_CYCLE_WARN_AFTER = 4;
+
 // How long the sensor stays powered off during a reset
 constexpr unsigned long DHT_POWER_OFF_MS = 2000;
 

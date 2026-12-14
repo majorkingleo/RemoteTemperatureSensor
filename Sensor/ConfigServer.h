@@ -21,6 +21,7 @@
  *
  *   /config?SetName=balcony
  *   /config?EnableSensor=0        /config?DisableSensor=1
+ *   /config?PowerCycle=1          force a sensor power cycle now
  *   /config?AddTargetIP=192.168.1.10
  *   /config?DelTargetIP=192.168.1.10
  *   /config?AddWlanSsid=MyWiFi&AddWlanPass=secret

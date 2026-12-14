@@ -231,6 +231,13 @@ void DhtReader::read_sensor( unsigned sensor, unsigned long now )
 
   if( r.last_result != Result::OK )
   {
+    if( failures[sensor] == 0 )
+    {
+      down_since[sensor] = now;
+      power_cycles_at_run_start[sensor] = power_cycles;
+      power_cycle_warning_done[sensor] = false;
+    }
+
     failures[sensor]++;
     r.valid = false;
 
@@ -272,6 +279,16 @@ void DhtReader::read_sensor( unsigned sensor, unsigned long now )
     LOG.info( String( "sensor " ) + String( sensor ) + " is answering again" );
   }
 
+  // a sensor that was failing and is back: this is the line that tells whether
+  // power cycling helped at all
+  if( failures[sensor] > 0 )
+  {
+    LOG.info( String( "sensor " ) + String( sensor ) + " recovered after " +
+              String( ( now - down_since[sensor] ) / 1000 ) + " s and " +
+              String( power_cycles - power_cycles_at_run_start[sensor] ) +
+              " power cycle(s)" );
+  }
+
   r.valid = true;
   r.updated_at = now;
 
@@ -297,6 +314,17 @@ void DhtReader::start_power_cycle( unsigned long now )
 
     power_cycles++;
     set_power( false );
+
+    const unsigned cycles_in_run = power_cycles - power_cycles_at_run_start[i];
+
+    if( !power_cycle_warning_done[i] && cycles_in_run >= DHT_POWER_CYCLE_WARN_AFTER )
+    {
+      power_cycle_warning_done[i] = true;
+
+      LOG.warn( String( "sensor " ) + String( i ) + ": still silent after " +
+                String( cycles_in_run ) + " power cycles - the power switch may not "
+                "actually cut the sensor supply" );
+    }
 
     state = State::POWER_OFF;
     deadline = now + DHT_POWER_OFF_MS;
@@ -491,6 +519,63 @@ bool DhtReader::sensor_error() const
   }
 
   return !has_valid_reading();
+}
+
+bool DhtReader::in_failure_run( unsigned sensor ) const
+{
+  if( sensor >= SENSOR_COUNT || sensor >= MAX_SENSORS )
+  {
+    return false;
+  }
+
+  return failures[sensor] > 0;
+}
+
+unsigned long DhtReader::down_for_ms( unsigned sensor ) const
+{
+  if( !in_failure_run( sensor ) )
+  {
+    return 0;
+  }
+
+  return millis() - down_since[sensor];
+}
+
+unsigned DhtReader::power_cycles_in_run( unsigned sensor ) const
+{
+  if( !in_failure_run( sensor ) )
+  {
+    return 0;
+  }
+
+  return power_cycles - power_cycles_at_run_start[sensor];
+}
+
+/*
+ * Manual power cycle, triggered from the status page. Also the way to verify
+ * with a multimeter that the switch really cuts the sensor supply.
+ */
+void DhtReader::force_power_cycle()
+{
+  power_cycles++;
+
+  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  {
+    failures[i] = 0;
+    never_answered[i] = 0;
+    disabled[i] = false;
+    reprobe_after[i] = 0;
+    down_since[i] = 0;
+    readings[i].valid = false;
+  }
+
+  set_power( false );
+
+  state = State::POWER_OFF;
+  deadline = millis() + DHT_POWER_OFF_MS;
+
+  LOG.info( String( "manual power cycle, supply off for " ) +
+            String( DHT_POWER_OFF_MS ) + " ms" );
 }
 
 bool DhtReader::is_enabled( unsigned sensor ) const

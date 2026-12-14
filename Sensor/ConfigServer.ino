@@ -189,6 +189,11 @@ void ConfigServer::handle_config()
   {
     result = set_sensor( server.arg( "DisableSensor" ).toInt(), false );
   }
+  else if( server.hasArg( "PowerCycle" ) )
+  {
+    dht.force_power_cycle();
+    result = "ok";
+  }
   else if( server.hasArg( "AddTargetIP" ) )
   {
     result = add_target( server.arg( "AddTargetIP" ) );
@@ -408,6 +413,14 @@ String ConfigServer::render_page() const
           "datagram. Empty falls back to the compile time default from "
           "<code>secrets.h</code>, then to the MAC address.</p></div>";
 
+  page += "<div class=\"card\"><h2>sensor power</h2>";
+  page += "<p class=\"muted\">Switches the DHT22 supply off for " +
+          String( DHT_POWER_OFF_MS ) + " ms. Use it to check with a multimeter "
+          "whether the switch really cuts the supply.</p>";
+  page += "<form action=\"/config\">"
+          "<input type=\"hidden\" name=\"PowerCycle\" value=\"1\">"
+          "<input type=\"submit\" class=\"del\" value=\"power cycle now\"></form></div>";
+
   page += "<div class=\"card\"><h2>add udp target</h2>";
   page += "<form action=\"/config\">"
           "<input name=\"AddTargetIP\" placeholder=\"192.168.1.10\" size=\"18\">"
@@ -422,7 +435,8 @@ String ConfigServer::render_page() const
   page += "<footer>also available as <code>/config?SetName=&lt;name&gt;</code>, "
           "<code>/config?AddTargetIP=&lt;ip&gt;</code>, "
           "<code>/config?AddWlan=&lt;ssid&gt;|&lt;pass&gt;</code>, "
-          "<code>/config?EnableSensor=&lt;n&gt;</code> and "
+          "<code>/config?EnableSensor=&lt;n&gt;</code>, "
+          "<code>/config?PowerCycle=1</code> and "
           "<code>/status</code> (json)</footer>";
 
   page += "</div></body></html>";
@@ -490,6 +504,12 @@ String ConfigServer::render_state() const
       {
         state = badge( "no reading", "bad" );
         detail = DhtReader::describe( r );
+
+        if( dht.in_failure_run( i ) )
+        {
+          detail += ", down " + String( dht.down_for_ms( i ) / 1000 ) + " s, " +
+                    String( dht.power_cycles_in_run( i ) ) + " power cycle(s)";
+        }
       }
     }
 

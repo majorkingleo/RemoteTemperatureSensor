@@ -95,6 +95,12 @@ protected:
   bool disabled[MAX_SENSORS] = {};
   unsigned long reprobe_after[MAX_SENSORS] = {};
 
+  // bookkeeping of the current failure run, to report how long a sensor was
+  // gone and whether the power cycle helped
+  unsigned long down_since[MAX_SENSORS] = {};
+  unsigned power_cycles_at_run_start[MAX_SENSORS] = {};
+  bool power_cycle_warning_done[MAX_SENSORS] = {};
+
   State state = State::SETTLE;
   unsigned next_sensor = 0;
   unsigned long deadline = 0;
@@ -115,6 +121,14 @@ public:
   bool is_enabled( unsigned sensor ) const;
   void set_enabled( unsigned sensor, bool enabled );
   bool any_enabled() const;
+
+  // state of the current failure run (0 / false when the sensor is ok)
+  bool in_failure_run( unsigned sensor ) const;
+  unsigned long down_for_ms( unsigned sensor ) const;
+  unsigned power_cycles_in_run( unsigned sensor ) const;
+
+  // switch the sensor power off and on again right now
+  void force_power_cycle();
 
   const Reading &reading( unsigned sensor ) const { return readings[sensor]; }
 

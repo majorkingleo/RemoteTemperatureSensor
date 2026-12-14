@@ -229,6 +229,24 @@ sensor 0 read failed (2/4): response pulses too long, response high pulse was lo
 The same text, plus `response_us`, `min_margin_us` and `failed_bit`, is shown on
 the status page column *detail* and in `/status`.
 
+When a sensor comes back, the downtime and the number of power cycles it took
+are logged:
+
+```
+sensor 0 recovered after 810 s and 69 power cycle(s)
+```
+
+If cycling does not help, that is reported too - it means the switch is not
+cutting the supply:
+
+```
+sensor 0: still silent after 4 power cycles - the power switch may not actually cut the sensor supply
+```
+
+`/config?PowerCycle=1` triggers a power cycle immediately, so the supply can be
+measured with a multimeter while it happens. While a sensor is down, the status
+page shows how long and how many cycles it has taken.
+
 ### Why the DHT22 is read by hand
 
 The Adafruit DHT library uses a cycle counter timeout calibrated for AVR. On an
