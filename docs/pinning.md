@@ -174,9 +174,17 @@ across the transistor (collector to emitter) while it should be on:
 
 | Reading | Meaning |
 |---------|---------|
-| 0.05 … 0.3 V | correct, the transistor is saturated (switch) |
+| 0.05 … 0.15 V | correct, the transistor is saturated (switch) |
+| 0.5 … 0.8 V | **C and E swapped**: reverse-active mode, works but loses ~0.6 V and has almost no gain |
 | ~1 V | **emitter follower**, the transistor sits in the +3.3 V line |
 | ~3 V | transistor does not conduct at all (base drive problem) |
+
+Both mistakes were seen on this build: 1.04 V (emitter follower, sensor at
+2.26 V) and 0.62 V (C/E swapped, sensor at 2.68 V). The DHT22 needs 3.3 V, so
+both leave the sensor below spec even though it sometimes answers.
+
+Sanity check for a correct low-side switch with GPIO16 HIGH: base to board GND
+is ~0.8 V (the B-E junction clamps it), not ~3 V.
 
 An emitter follower loses V_BE by design: with the 1 kΩ/10 kΩ base divider the
 base sits at 3.00 V, the emitter at 2.26 V - measured on this build. The sensor
