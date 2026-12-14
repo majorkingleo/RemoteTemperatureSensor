@@ -78,6 +78,12 @@ constexpr unsigned long DHT_POWER_OFF_MS = 2000;
 // Time the sensor needs after power on before it can be read
 constexpr unsigned long DHT_POWER_ON_SETTLE_MS = 2000;
 
+// ---------------------------------------------------------------- firmware
+
+// Shown on the status page, in /status and in the heartbeat, so it is visible
+// which build is running after an OTA update.
+constexpr const char *FW_VERSION = "1.0.0";
+
 // -------------------------------------------------------------- http config
 
 // admin interface (status page + config actions)

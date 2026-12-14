@@ -184,6 +184,7 @@ void send_pending_readings()
 
   const String heartbeat =
     String( "alive name=" ) + send_action->name() +
+    " fw=" + String( FW_VERSION ) +
     " uptime=" + String( millis() / 1000 ) +
     " rssi=" + String( WiFi.RSSI() ) +
     " targets=" + String( send_action->target_count() ) +

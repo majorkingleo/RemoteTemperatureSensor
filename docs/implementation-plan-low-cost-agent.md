@@ -246,7 +246,15 @@ Namespace `"sensor"`:
 `Preferences` only writes when a value changes, so flash wear stays negligible.
 Stale keys above the current count are removed when a list shrinks.
 
-### 3.5 Measured cost
+### 3.5 OTA update (added later)
+
+`POST /update` accepts a multipart firmware image and writes it with the
+Arduino `Update` library into the inactive app slot, then reboots. Gated by
+password + maintenance mode. `scripts/upload_ota.sh` drives it from the shell
+and verifies the new version afterwards. The default partition scheme already
+has two 1.25 MB app slots.
+
+### 3.6 Measured cost
 
 | | flash | static RAM |
 |---|---|---|

@@ -208,6 +208,7 @@ Currently implemented endpoints:
 | `GET /` | HTML status page: device state, sensors, UDP targets, WLANs, add/remove forms |
 | `GET /config` | config actions, answers `303` back to `/` |
 | `GET /status` | the same state as JSON, for scripts |
+| `POST /update` | firmware upload (OTA), needs password + maintenance mode |
 
 Config actions (all `GET`, so `curl`/`wget` and browser forms both work):
 

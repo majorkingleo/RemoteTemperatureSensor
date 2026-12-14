@@ -4,6 +4,7 @@
 #include "ConfigServer.h"
 
 #include <WiFi.h>
+#include <Update.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
 
@@ -134,6 +135,17 @@ const char *ConfigServer::disabled() const
  */
 bool ConfigServer::check_auth()
 {
+  if( auth_valid() )
+  {
+    return true;
+  }
+
+  request_auth();
+  return false;
+}
+
+bool ConfigServer::auth_valid()
+{
   if( !config.has_password() )
   {
     return true;
@@ -184,6 +196,16 @@ void ConfigServer::request_auth()
   server.send( 401, "text/plain", "authentication required" );
 }
 
+/*
+ * An OTA endpoint lets anyone who can reach it replace the firmware, so it
+ * needs all three: a configured password, an authenticated client and
+ * maintenance mode (which switches itself off again).
+ */
+bool ConfigServer::ota_permitted()
+{
+  return config.has_password() && maintenance_active() && auth_valid();
+}
+
 bool ConfigServer::is_compiled_target( const String & ip )
 {
   for( const char *compiled : SERVER_TARGETS )
@@ -206,6 +228,9 @@ void ConfigServer::begin()
     server.on( "/", HTTP_GET, [this]() { handle_root(); } );
     server.on( "/config", HTTP_GET, [this]() { handle_config(); } );
     server.on( "/status", HTTP_GET, [this]() { handle_status(); } );
+    server.on( "/update", HTTP_POST,
+               [this]() { handle_update_done(); },
+               [this]() { handle_update_upload(); } );
     server.onNotFound( [this]() { server.send( 404, "text/plain", "not found" ); } );
 
     handlers_registered = true;
@@ -231,7 +256,6 @@ void ConfigServer::handle_root()
 {
   if( !check_auth() )
   {
-    request_auth();
     return;
   }
 
@@ -242,11 +266,111 @@ void ConfigServer::handle_status()
 {
   if( !check_auth() )
   {
-    request_auth();
     return;
   }
 
   server.send( 200, "application/json", render_json() );
+}
+
+/*
+ * Called by the WebServer for every chunk of the multipart upload. The
+ * completion handler (handle_update_done) sends the response.
+ */
+void ConfigServer::handle_update_upload()
+{
+  HTTPUpload &upload = server.upload();
+
+  if( upload.status == UPLOAD_FILE_START )
+  {
+    ota_started = false;
+    ota_failed = false;
+
+    if( !ota_permitted() )
+    {
+      LOG.warn( "ota upload refused" );
+      ota_failed = true;
+      return;
+    }
+
+    LOG.info( String( "ota upload start: " ) + upload.filename +
+              " (" + String( upload.totalSize ) + " bytes)" );
+
+    if( !Update.begin( UPDATE_SIZE_UNKNOWN ) )
+    {
+      ota_failed = true;
+      LOG.error( String( "ota begin failed: " ) + Update.errorString() );
+      return;
+    }
+
+    ota_started = true;
+  }
+  else if( upload.status == UPLOAD_FILE_WRITE )
+  {
+    if( !ota_started || ota_failed )
+    {
+      return;
+    }
+
+    if( Update.write( upload.buf, upload.currentSize ) != upload.currentSize )
+    {
+      ota_failed = true;
+      LOG.error( String( "ota write failed: " ) + Update.errorString() );
+    }
+  }
+  else if( upload.status == UPLOAD_FILE_END )
+  {
+    if( !ota_started || ota_failed )
+    {
+      return;
+    }
+
+    if( !Update.end( true ) )
+    {
+      ota_failed = true;
+      LOG.error( String( "ota end failed: " ) + Update.errorString() );
+      return;
+    }
+
+    LOG.info( String( "ota done: " ) + String( upload.totalSize ) + " bytes written" );
+  }
+  else if( upload.status == UPLOAD_FILE_ABORTED )
+  {
+    Update.abort();
+    ota_started = false;
+    ota_failed = true;
+    LOG.warn( "ota upload aborted" );
+  }
+}
+
+/*
+ * Request finished: answer, then reboot into the new firmware. The running
+ * partition is untouched while writing, otadata is only switched in
+ * Update.end(), so an aborted upload simply boots the old firmware again.
+ */
+void ConfigServer::handle_update_done()
+{
+  if( !ota_permitted() )
+  {
+    server.send( 403, "text/plain",
+                 "OTA needs a configured password and maintenance mode\n" );
+    return;
+  }
+
+  if( !ota_started || ota_failed || Update.hasError() )
+  {
+    const String reason = String( "update failed: " ) + Update.errorString();
+
+    LOG.error( reason );
+    server.send( 500, "text/plain", reason + "\n" );
+    return;
+  }
+
+  server.sendHeader( "Connection", "close" );
+  server.send( 200, "text/plain", "update ok, rebooting\n" );
+
+  // give the response time to leave before the restart
+  delay( 300 );
+  ESP.restart();
 }
 
 String ConfigServer::redirect() const
@@ -280,7 +404,6 @@ void ConfigServer::handle_config()
 {
   if( !check_auth() )
   {
-    request_auth();
     return;
   }
 
@@ -653,8 +776,8 @@ String ConfigServer::render_page() const
   page += "</head><body><div class=\"wrap\">";
 
   page += "<header><div><h1>" + html_escape( name ) + "</h1>";
-  page += "<div class=\"sub\">RemoteTemperatureSensor &middot; " +
-          WiFi.macAddress() + " &middot; " + WiFi.localIP().toString() + "</div></div>";
+  page += "<div class=\"sub\">RemoteTemperatureSensor v" + String( FW_VERSION ) +
+          " &middot; " + WiFi.macAddress() + " &middot; " + WiFi.localIP().toString() + "</div></div>";
 
   page += "<div class=\"maint\">";
 
@@ -712,6 +835,34 @@ String ConfigServer::render_page() const
           "<input name=\"AddWlanSsid\" placeholder=\"ssid\" size=\"18\">"
           "<input name=\"AddWlanPass\" placeholder=\"password\" size=\"18\">"
           "<input type=\"submit\" class=\"add\" value=\"add wlan\"" + String( dis ) + "></form></div>";
+
+  page += "<div class=\"card\"><h2>firmware</h2>";
+  page += "<p>running <code>" + String( FW_VERSION ) + "</code></p>";
+
+  {
+    // the page is only rendered for an authenticated request, so what is left
+    // to check here is the password being configured and maintenance mode
+    const bool ota_ready = config.has_password() && maintenance_active();
+    const char *dis_ota = ota_ready ? "" : " disabled";
+
+    page += "<form action=\"/update\" method=\"POST\" enctype=\"multipart/form-data\">"
+            "<input type=\"file\" name=\"firmware\" accept=\".bin\"" + String( dis_ota ) + ">"
+            "<input type=\"submit\" class=\"add\" value=\"upload firmware\"" + String( dis_ota ) + "></form>";
+
+    if( !config.has_password() )
+    {
+      page += "<p class=\"muted\">Set an http password first - OTA stays "
+              "disabled without one.</p>";
+    }
+    else if( !maintenance_active() )
+    {
+      page += "<p class=\"muted\">Enable maintenance mode to upload.</p>";
+    }
+  }
+
+  page += "<p class=\"muted\">Uploads <code>build/Sensor.ino.bin</code>, the device "
+          "reboots afterwards. Config and calibration live in NVS and survive. "
+          "An aborted upload keeps the running firmware.</p></div>";
 
   page += "<div class=\"card\"><h2>http password</h2>";
 
@@ -981,7 +1132,8 @@ String ConfigServer::render_json() const
 {
   String out;
 
-  out += "{\"name\":\"" + config.effective_name( WiFi.macAddress() ) + "\"";
+  out += "{\"firmware\":\"" + String( FW_VERSION ) + "\"";
+  out += ",\"name\":\"" + config.effective_name( WiFi.macAddress() ) + "\"";
   out += ",\"mac\":\"" + WiFi.macAddress() + "\"";
   out += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
   out += ",\"rssi\":" + String( WiFi.RSSI() );

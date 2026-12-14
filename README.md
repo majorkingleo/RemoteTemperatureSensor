@@ -217,6 +217,45 @@ curl -s http://192.168.1.166/status | python3 -m json.tool
 Cost of the whole feature: ~57 KB flash and ~0.5 KB static RAM (plus ~4 KB heap
 per active HTTP request).
 
+## OTA update
+
+The firmware can be replaced over HTTP through the same web interface - no
+serial cable needed.
+
+```bash
+./scripts/compile.sh                                    # builds build/Sensor.ino.bin
+./scripts/upload_ota.sh -h 192.168.1.166 -a admin:<pw>
+```
+
+or by hand:
+
+```bash
+curl -u admin:<pw> 'http://192.168.1.166/config?Maintenance=1'
+curl -u admin:<pw> -F "firmware=@build/Sensor.ino.bin" http://192.168.1.166/update
+```
+
+The script enables maintenance mode, uploads the image to `/update`, and waits
+for the device to reboot and report the new version. The page has the same as
+a file upload form in the *firmware* card.
+
+Requirements and behaviour:
+
+- **A password and maintenance mode are required.** Without a password the
+  upload button is disabled and `/update` answers 403 - an open OTA endpoint
+  would let anyone in the LAN replace the firmware.
+- The image is written to the inactive app slot (`app1`), the running firmware
+  is untouched until `Update.end()` switches `otadata`. A truncated or aborted
+  upload just boots the old firmware again.
+- The current partition scheme (`default`) has two 1.25 MB slots; the image is
+  ~1.0 MB. **`PartitionScheme=no_ota` would remove OTA.**
+- NVS is not touched: name, targets, WLANs and calibration offsets survive.
+- The version (`FW_VERSION` in `Sensor/SensorConfig.h`) is shown on the page, in
+  `/status` (`"firmware"`) and in the `alive` heartbeat, so it is visible which
+  build is running.
+- No automatic rollback if the new firmware is broken - a bad image needs a
+  serial reflash. There is no signature check either; only upload from a
+  trusted network.
+
 ## Local listener (no broker needed)
 
 `tools/sensor_listener.py` verifies the firmware without any server:

@@ -16,9 +16,10 @@
 /*
  * Small admin interface on port 80.
  *
- *   GET /          status page (readings, targets, WLANs) with forms
- *   GET /config    config actions, answers 303 to the status page
- *   GET /status    the same state as JSON, for scripts
+ *   GET  /          status page (readings, targets, WLANs) with forms
+ *   GET  /config    config actions, answers 303 to the status page
+ *   GET  /status    the same state as JSON, for scripts
+ *   POST /update    firmware upload (OTA), only with password + maintenance
  *
  * The config actions are simple GET parameters, so curl/wget can drive them:
  *
@@ -62,6 +63,10 @@ protected:
   String reset_reason;
   bool handlers_registered = false;
 
+  // OTA state, shared between the upload callback and the completion handler
+  bool ota_started = false;
+  bool ota_failed = false;
+
   // config changes are only accepted while maintenance mode is on, so a stray
   // click cannot change anything
   unsigned long maintenance_until = 0;
@@ -69,6 +74,12 @@ protected:
   void handle_root();
   void handle_config();
   void handle_status();
+  void handle_update_upload();
+  void handle_update_done();
+
+  // not const: they read the request headers through WebServer
+  bool ota_permitted();
+  bool auth_valid();
 
   void apply_target_to_sender( const String & ip, bool add );
 
