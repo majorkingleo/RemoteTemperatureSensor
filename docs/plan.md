@@ -280,9 +280,32 @@ the always-available rescue path.
 Switch to access point mode when either
 
 - there are **no credentials at all** (0 in `secrets.h` and 0 in NVS), or
-- **N connection attempts failed** (`WIFI_FAILURES_BEFORE_AP`, e.g. 3 attempts
-  ≈ 5 min) - covers a changed router, a new WLAN password or a typo saved over
-  the web form.
+- the **BOOT button is held for more than 5 s** (`AP_BUTTON_HOLD_MS`) -
+  covers a changed router, a new WLAN password, a typo saved over the web form,
+  or simply wanting to provision a device that was flashed with an old
+  `secrets.h`.
+
+An automatic fallback after N failed connection attempts was considered and
+dropped: an AP that appears on its own during a router outage is surprising,
+while the button is always physically there and makes the intent explicit.
+
+### BOOT button (GPIO0)
+
+The board has two buttons: **EN** (reset/reboot) and **BOOT**, which pulls
+GPIO0 to ground.
+
+- GPIO0 is a **strapping pin**: LOW during reset puts the chip into the ROM
+  download mode. The firmware reads the button only after boot, and the press
+  must happen after the device is up - do not hold it while powering on.
+- Input with pullup: `pinMode( PIN_BUTTON_BOOT, INPUT_PULLUP )`; the Dev Kit
+  already has a 10 kΩ pullup, pressed = LOW.
+- Debounced, non-blocking hold detection in `loop()`: the level has to be LOW
+  continuously for `AP_BUTTON_HOLD_MS` (5000 ms); releasing earlier resets the
+  counter.
+- Feedback while holding: the NeoPixel shows a provisioning colour (blue), so
+  it is visible that the hold is being recognised; after the 5 s the AP starts
+  without a reset.
+- The button is not read while already in AP mode.
 
 ### Access point
 
@@ -319,9 +342,10 @@ which calls `device_config.add_wlan()` and retries immediately. Works with
 
 | File | Change |
 |------|--------|
-| `Sensor/Sensor.ino` | `has_credentials()`, failure counter, `start_ap_mode()` (softAP + DNSServer + `config_server.begin()`), serial command reader, restart after provisioning |
+| `Sensor/Sensor.ino` | `has_credentials()`, BOOT button hold detection, `start_ap_mode()` (softAP + DNSServer + `config_server.begin()`), serial command reader, restart after provisioning |
 | `Sensor/ConfigServer.ino` | `local_ip()` helper (`WiFi.softAPIP()` while in AP mode instead of `WiFi.localIP()`), provisioning banner, reboot after adding a WLAN in AP mode |
-| `Sensor/SensorConfig.h` | `AP_SSID_PREFIX`, `AP_PASSWORD`, `WIFI_FAILURES_BEFORE_AP`, `AP_TIMEOUT_MS` |
+| `Sensor/StatusLed.*` | new state `PROVISIONING` (blue) while probing and while the AP is up |
+| `Sensor/SensorConfig.h` | `AP_SSID_PREFIX`, `AP_PASSWORD`, `PIN_BUTTON_BOOT`, `AP_BUTTON_HOLD_MS`, `AP_TIMEOUT_MS` |
 
 `WiFi.softAP()` and `DNSServer` are part of the Arduino-ESP32 core, no new
 dependency.
@@ -334,8 +358,11 @@ dependency.
   http password is set - same rule as today).
 - The AP must not stay on forever: `AP_TIMEOUT_MS` (e.g. 15 min) or stay until
   provisioned. A timeout is safer.
-- Recovery from a bad saved WLAN: the failed-attempt trigger brings the AP back
-  automatically.
+- Recovery from a bad saved WLAN: hold BOOT for 5 s after the boot, the AP
+  comes up and the WLAN can be replaced or removed. Without the button the
+  device would need a serial reflash.
+- GPIO0 is a strapping pin - the firmware must never drive it and must not read
+  it before `setup()`; a press during reset is a normal flash-mode boot.
 
 ## Config / persistence (NVS)
 
