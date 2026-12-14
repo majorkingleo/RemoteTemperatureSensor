@@ -3,7 +3,6 @@
 #include <IPAddress.h>
 
 #include "Logger.h"
-#include "SensorConfig.h"
 #include "secrets.h"
 
 #ifndef SENSOR_SECRETS_VERSION
@@ -19,6 +18,8 @@ namespace
   constexpr const char *NVS_NAMESPACE = "sensor";
 
   String wlan_ssid_key( unsigned index ) { return "wlan_ssid_" + String( index ); }
+  String ref_value_key( unsigned index ) { return "ref_value_" + String( index ); }
+  String ref_raw_key( unsigned index ) { return "ref_raw_" + String( index ); }
   String wlan_pass_key( unsigned index ) { return "wlan_pass_" + String( index ); }
   String target_key( unsigned index ) { return "target_ip_" + String( index ); }
 }
@@ -42,9 +43,22 @@ void DeviceConfig::begin()
     sensors += sensor_enabled( i ) ? "1" : "0";
   }
 
+  String offsets;
+
+  for( unsigned i = 0; i < SENSOR_COUNT; i++ )
+  {
+    if( reference_set[i] )
+    {
+      offsets += String( " " ) + String( i ) + ":" +
+                 String( temp_offset( i ), 2 ) + "C";
+    }
+  }
+
   LOG.info( String( "config: name='" ) + effective_name( "?" ) + "', " +
             String( wlan_count() ) + " wlan(s), " + String( target_count() ) +
-            " target(s), sensors=" + sensors + " from NVS" );
+            " target(s), sensors=" + sensors +
+            ( offsets.isEmpty() ? "" : ", offsets" + offsets ) +
+            ( has_password() ? ", password set" : "" ) + " from NVS" );
 }
 
 void DeviceConfig::load()
@@ -53,6 +67,22 @@ void DeviceConfig::load()
   targets.clear();
 
   device_name = prefs.getString( "name", "" );
+
+  for( unsigned i = 0; i < SENSOR_COUNT; i++ )
+  {
+    reference_set[i] = prefs.isKey( ref_value_key( i ).c_str() ) &&
+                       prefs.isKey( ref_raw_key( i ).c_str() );
+
+    if( !reference_set[i] )
+    {
+      continue;
+    }
+
+    reference_value[i] = prefs.getFloat( ref_value_key( i ).c_str(), 0 );
+    reference_raw[i] = prefs.getFloat( ref_raw_key( i ).c_str(), 0 );
+  }
+
+  password_hash = prefs.getString( "pw_hash", "" );
 
   const unsigned default_mask = ( 1u << SENSOR_COUNT ) - 1;
   sensor_mask = prefs.getUInt( "sensor_mask", default_mask );
@@ -219,6 +249,106 @@ void DeviceConfig::save_sensors()
   }
 
   prefs.putUInt( "sensor_mask", sensor_mask );
+}
+
+bool DeviceConfig::has_temp_reference( unsigned index ) const
+{
+  return index < SENSOR_COUNT && reference_set[index];
+}
+
+float DeviceConfig::temp_reference( unsigned index ) const
+{
+  return has_temp_reference( index ) ? reference_value[index] : 0.0f;
+}
+
+float DeviceConfig::temp_reference_raw( unsigned index ) const
+{
+  return has_temp_reference( index ) ? reference_raw[index] : 0.0f;
+}
+
+float DeviceConfig::temp_offset( unsigned index ) const
+{
+  if( !has_temp_reference( index ) )
+  {
+    return 0.0f;
+  }
+
+  return reference_value[index] - reference_raw[index];
+}
+
+bool DeviceConfig::set_temp_reference( unsigned index, float reference, float raw )
+{
+  if( index >= SENSOR_COUNT )
+  {
+    return false;
+  }
+
+  // plausible range for a DHT22 plus some headroom
+  if( isnan( reference ) || reference < -60.0f || reference > 125.0f )
+  {
+    return false;
+  }
+
+  if( isnan( raw ) || raw < -60.0f || raw > 125.0f )
+  {
+    return false;
+  }
+
+  reference_value[index] = reference;
+  reference_raw[index] = raw;
+  reference_set[index] = true;
+
+  save_reference( index );
+  return true;
+}
+
+void DeviceConfig::clear_temp_reference( unsigned index )
+{
+  if( index >= SENSOR_COUNT )
+  {
+    return;
+  }
+
+  reference_set[index] = false;
+  reference_value[index] = 0;
+  reference_raw[index] = 0;
+
+  if( available )
+  {
+    prefs.remove( ref_value_key( index ).c_str() );
+    prefs.remove( ref_raw_key( index ).c_str() );
+  }
+}
+
+void DeviceConfig::save_reference( unsigned index )
+{
+  if( !available )
+  {
+    return;
+  }
+
+  prefs.putFloat( ref_value_key( index ).c_str(), reference_value[index] );
+  prefs.putFloat( ref_raw_key( index ).c_str(), reference_raw[index] );
+}
+
+void DeviceConfig::set_password_hash( const String & hash )
+{
+  password_hash = hash;
+
+  if( available )
+  {
+    prefs.putString( "pw_hash", password_hash );
+  }
+}
+
+void DeviceConfig::clear_password()
+{
+  password_hash = "";
+
+  if( available )
+  {
+    prefs.remove( "pw_hash" );
+  }
 }
 
 int DeviceConfig::find_wlan( const String & ssid ) const

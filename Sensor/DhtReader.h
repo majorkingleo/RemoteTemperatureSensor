@@ -44,7 +44,10 @@ public:
 
   struct Reading
   {
+    // corrected by the configured offset, this is what gets sent and shown
     float temp_celsius = std::numeric_limits<float>::quiet_NaN();
+    // what the sensor actually reported, kept for the reference calculation
+    float temp_raw_celsius = std::numeric_limits<float>::quiet_NaN();
     float humidity = std::numeric_limits<float>::quiet_NaN();
     bool valid = false;
     unsigned long updated_at = 0;
@@ -83,6 +86,7 @@ protected:
   };
 
   Reading readings[MAX_SENSORS];
+  float temp_offset[MAX_SENSORS] = {};
   bool enabled[MAX_SENSORS] = {};
   unsigned failures[MAX_SENSORS] = {};
   bool ever_valid[MAX_SENSORS] = {};
@@ -129,6 +133,10 @@ public:
 
   // switch the sensor power off and on again right now
   void force_power_cycle();
+
+  // added to every reading of that sensor (reference calibration)
+  void set_temp_offset( unsigned sensor, float offset );
+  float get_temp_offset( unsigned sensor ) const;
 
   const Reading &reading( unsigned sensor ) const { return readings[sensor]; }
 

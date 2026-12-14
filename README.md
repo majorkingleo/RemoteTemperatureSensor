@@ -100,6 +100,45 @@ The device serves a status page and accepts configuration over HTTP on port 80:
 | `GET /status` | the same state as JSON, for scripts |
 | `GET /config` | config actions, answers `303` back to `/` |
 
+### Maintenance mode
+
+The page opens **read-only**. Every config button is disabled until maintenance
+mode is switched on with **unlock** in the top right corner. It switches itself
+off again after 10 minutes, so it cannot stay open by accident. The check is
+also enforced server-side: `/config` refuses every action except the maintenance
+toggle while the mode is off.
+
+### Temperature calibration
+
+Each sensor can be calibrated against a reference measurement:
+
+1. Measure the real temperature next to the sensor.
+2. Enter it in the *reference* column of that sensor.
+
+The firmware takes the current raw reading, stores `offset = reference - raw`
+in NVS and adds it to every later reading. Temperature values on the page, in
+`/status` and in the UDP datagrams are the corrected ones; the raw value stays
+visible next to the offset. **Set reference** / **clear** are the two actions.
+
+```
+/config?SetRef=0&RefValue=21.5
+/config?ClearRef=0
+```
+
+### Password
+
+Optionally protect the page with HTTP basic auth (user `admin`):
+
+```
+/config?SetPassword=<password>
+/config?ClearPassword=1
+```
+
+Only a SHA-256 hash is stored in NVS. The protection is basic auth over plain
+HTTP: it keeps casual visitors out of the config, it does not stop anyone who
+can sniff the LAN. Without a password the page is open to everyone in the
+network, which is why maintenance mode exists.
+
 ```
 http://192.168.1.166/
 
@@ -129,7 +168,8 @@ curl -s http://192.168.1.166/status | python3 -m json.tool
 - A target added while connected takes effect immediately; a WLAN is used on the
   next connect attempt.
 - The browser's IP is **not** added automatically - configure it explicitly.
-- No authentication: anyone on the LAN can change the config.
+- Without a configured password the page is open; maintenance mode prevents
+  accidental changes, not deliberate ones.
 
 Cost of the whole feature: ~57 KB flash and ~0.5 KB static RAM (plus ~4 KB heap
 per active HTTP request).

@@ -6,6 +6,8 @@
 
 #include <vector>
 
+#include "SensorConfig.h"
+
 /*
  * Runtime configuration stored in NVS (flash).
  *
@@ -18,6 +20,8 @@
  *   sensor_mask                bitmask of the enabled DHT22 sensors
  *   wlan_count, wlan_ssid_<n>, wlan_pass_<n>
  *   target_count, target_ip_<n>
+ *   ref_value_<n>, ref_raw_<n>   temperature reference per sensor
+ *   pw_hash                      sha256 of the http password, empty = open
  *
  * Preferences only writes when a value actually changes, so the flash wear
  * stays negligible: config changes are rare and readings never touch NVS.
@@ -47,6 +51,12 @@ protected:
   unsigned sensor_mask = 0;
   bool sensor_mask_set = false;
 
+  float reference_value[SENSOR_COUNT] = {};
+  float reference_raw[SENSOR_COUNT] = {};
+  bool reference_set[SENSOR_COUNT] = {};
+
+  String password_hash;
+
 public:
   DeviceConfig() = default;
 
@@ -66,6 +76,26 @@ public:
   // bitmask of the DHT22 sensors that are physically present
   bool sensor_enabled( unsigned index ) const;
   void set_sensor_enabled( unsigned index, bool enabled );
+
+  // --------------------------------------------------- temperature reference
+  // A reference value is the real temperature at the sensor when the user sets
+  // it. The offset is reference - measured_at_that_moment and is added to every
+  // later reading.
+  bool has_temp_reference( unsigned index ) const;
+  float temp_reference( unsigned index ) const;
+  float temp_reference_raw( unsigned index ) const;
+  float temp_offset( unsigned index ) const;
+
+  // false when the index is out of range or the value is not plausible
+  bool set_temp_reference( unsigned index, float reference, float raw );
+  void clear_temp_reference( unsigned index );
+
+  // --------------------------------------------------------------- password
+  // sha256 hex of the http password, empty means no authentication
+  bool has_password() const { return !password_hash.isEmpty(); }
+  const String &password_hash_value() const { return password_hash; }
+  void set_password_hash( const String & hash );
+  void clear_password();
 
   unsigned wlan_count() const { return wlans.size(); }
   const Wlan &wlan( unsigned index ) const { return wlans[index]; }
@@ -90,6 +120,7 @@ protected:
   void save_wlans();
   void save_targets();
   void save_sensors();
+  void save_reference( unsigned index );
 };
 
 #endif

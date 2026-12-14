@@ -1,6 +1,8 @@
 #include "ConfigServer.h"
 
 #include <WiFi.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/sha256.h>
 
 #include "Logger.h"
 #include "SensorConfig.h"
@@ -19,7 +21,8 @@ namespace
     ".wrap{max-width:56em;margin:0 auto}"
     "header{background:linear-gradient(135deg,var(--accent),var(--accent2));"
     "color:#fff;border-radius:12px;padding:1em 1.2em;margin-bottom:1.2em;"
-    "box-shadow:0 6px 18px rgba(37,99,235,.25)}"
+    "box-shadow:0 6px 18px rgba(37,99,235,.25);display:flex;gap:1em;"
+    "align-items:center;justify-content:space-between;flex-wrap:wrap}"
     "header h1{margin:0;font-size:1.35em;letter-spacing:.02em}"
     "header .sub{opacity:.9;font-size:.85em;margin-top:.25em}"
     ".card{background:var(--card);border-radius:10px;padding:.9em 1.1em;"
@@ -54,6 +57,13 @@ namespace
     "input[type=submit].del{background:transparent;color:var(--bad);"
     "border:1px solid var(--bad);padding:.15em .6em;font-weight:500}"
     "input[type=submit].del:hover{background:var(--badbg)}"
+    "input:disabled{opacity:.45;cursor:not-allowed}"
+    "input[type=submit]:disabled{background:#cbd5e1;color:#64748b;cursor:not-allowed}"
+    ".maint{display:flex;gap:.5em;align-items:center;background:rgba(255,255,255,.18);"
+    "border-radius:8px;padding:.4em .6em}"
+    ".maint form{margin:0}"
+    ".maint input[type=submit]{background:rgba(255,255,255,.95);color:var(--accent)}"
+    ".locked{background:#fff7ed;border-left-color:var(--warn)}"
     "code{background:#e8eef7;padding:.05em .35em;border-radius:4px;font-size:.9em}"
     "footer{margin:1.6em 0 .5em;color:var(--muted);font-size:.8em}"
     "</style>";
@@ -67,6 +77,105 @@ ConfigServer::ConfigServer( DeviceConfig & config_,
   dht( dht_ ),
   send_action( send_action_ )
 {
+}
+
+namespace
+{
+  String sha256_hex( const String & text )
+  {
+    unsigned char hash[32];
+
+    // mbedTLS 3.x: one-shot wrapper, 0 = SHA-256 (not SHA-224)
+    mbedtls_sha256( (const unsigned char*)text.c_str(), text.length(), hash, 0 );
+
+    static const char *HEX_DIGITS = "0123456789abcdef";
+    String out;
+
+    for( unsigned i = 0; i < sizeof( hash ); i++ )
+    {
+      out += HEX_DIGITS[ ( hash[i] >> 4 ) & 0x0F ];
+      out += HEX_DIGITS[ hash[i] & 0x0F ];
+    }
+
+    return out;
+  }
+}
+
+bool ConfigServer::maintenance_active() const
+{
+  return maintenance_until != 0 && (long)( millis() - maintenance_until ) < 0;
+}
+
+String ConfigServer::maintenance_left() const
+{
+  if( !maintenance_active() )
+  {
+    return "";
+  }
+
+  return String( ( maintenance_until - millis() ) / 1000 ) + " s";
+}
+
+const char *ConfigServer::disabled() const
+{
+  return maintenance_active() ? "" : " disabled";
+}
+
+/*
+ * Optional http basic auth. The password is stored as a sha256 hash, so it is
+ * not readable from a flash dump. No TLS: the credentials travel in clear text
+ * inside the LAN, this only keeps casual visitors out.
+ */
+bool ConfigServer::check_auth()
+{
+  if( !config.has_password() )
+  {
+    return true;
+  }
+
+  if( !server.hasHeader( "Authorization" ) )
+  {
+    return false;
+  }
+
+  const String header = server.header( "Authorization" );
+
+  if( !header.startsWith( "Basic " ) )
+  {
+    return false;
+  }
+
+  const String encoded = header.substring( 6 );
+
+  unsigned char decoded[128];
+  size_t decoded_len = 0;
+
+  if( mbedtls_base64_decode( decoded, sizeof( decoded ) - 1, &decoded_len,
+                             (const unsigned char*)encoded.c_str(), encoded.length() ) != 0 )
+  {
+    return false;
+  }
+
+  decoded[decoded_len] = 0;
+
+  String credentials = (const char*)decoded;
+  const int separator = credentials.indexOf( ':' );
+
+  if( separator < 0 )
+  {
+    return false;
+  }
+
+  const String user = credentials.substring( 0, separator );
+  const String password = credentials.substring( separator + 1 );
+
+  return user == HTTP_USER && sha256_hex( password ) == config.password_hash_value();
+}
+
+void ConfigServer::request_auth()
+{
+  server.sendHeader( "WWW-Authenticate", "Basic realm=\"RemoteTemperatureSensor\"" );
+  server.send( 401, "text/plain", "authentication required" );
 }
 
 bool ConfigServer::is_compiled_target( const String & ip )
@@ -114,11 +223,23 @@ void ConfigServer::run()
 
 void ConfigServer::handle_root()
 {
+  if( !check_auth() )
+  {
+    request_auth();
+    return;
+  }
+
   server.send( 200, "text/html", render_page() );
 }
 
 void ConfigServer::handle_status()
 {
+  if( !check_auth() )
+  {
+    request_auth();
+    return;
+  }
+
   server.send( 200, "application/json", render_json() );
 }
 
@@ -151,6 +272,34 @@ String ConfigServer::message_page( const String & title, const String & text ) c
  */
 void ConfigServer::handle_config()
 {
+  if( !check_auth() )
+  {
+    request_auth();
+    return;
+  }
+
+  // enabling maintenance mode is always allowed, everything else needs it
+  if( server.hasArg( "Maintenance" ) )
+  {
+    const bool on = server.arg( "Maintenance" ) != "0";
+
+    maintenance_until = on ? millis() + MAINTENANCE_TIMEOUT_MS : 0;
+
+    LOG.info( on ? "maintenance mode on" : "maintenance mode off" );
+
+    server.sendHeader( "Location", "/" );
+    server.send( 303, "text/html", redirect() );
+    return;
+  }
+
+  if( !maintenance_active() )
+  {
+    server.send( 200, "text/html",
+                 message_page( "maintenance mode is off",
+                               "Enable maintenance mode to change anything." ) );
+    return;
+  }
+
   String result;
 
   // AddWlan=<ssid>|<pass> for scripts, AddWlanSsid/AddWlanPass for the form
@@ -188,6 +337,23 @@ void ConfigServer::handle_config()
   else if( server.hasArg( "DisableSensor" ) )
   {
     result = set_sensor( server.arg( "DisableSensor" ).toInt(), false );
+  }
+  else if( server.hasArg( "SetRef" ) )
+  {
+    result = set_reference( server.arg( "SetRef" ).toInt(),
+                            server.hasArg( "RefValue" ) ? server.arg( "RefValue" ) : "" );
+  }
+  else if( server.hasArg( "ClearRef" ) )
+  {
+    result = clear_reference( server.arg( "ClearRef" ).toInt() );
+  }
+  else if( server.hasArg( "SetPassword" ) )
+  {
+    result = set_password( server.arg( "SetPassword" ) );
+  }
+  else if( server.hasArg( "ClearPassword" ) )
+  {
+    result = clear_password();
   }
   else if( server.hasArg( "PowerCycle" ) )
   {
@@ -240,6 +406,86 @@ String ConfigServer::set_sensor( unsigned sensor, bool enabled )
   config.set_sensor_enabled( sensor, enabled );
   dht.set_enabled( sensor, enabled );
 
+  return "ok";
+}
+
+/*
+ * The user measures the real temperature (reference) at the sensor. The offset
+ * is reference - current raw reading, so it is applied to every later reading.
+ */
+String ConfigServer::set_reference( unsigned sensor, const String & value )
+{
+  if( sensor >= dht.sensor_count() )
+  {
+    return "sensor index out of range";
+  }
+
+  if( !dht.is_enabled( sensor ) )
+  {
+    return "sensor is disabled";
+  }
+
+  const DhtReader::Reading &r = dht.reading( sensor );
+
+  if( !r.valid || isnan( r.temp_raw_celsius ) )
+  {
+    return "sensor has no valid reading yet, cannot calculate an offset";
+  }
+
+  const float reference = value.toFloat();
+
+  if( reference == 0.0f && !value.startsWith( "0" ) )
+  {
+    return "reference is not a number";
+  }
+
+  if( !config.set_temp_reference( sensor, reference, r.temp_raw_celsius ) )
+  {
+    return "reference out of range";
+  }
+
+  dht.set_temp_offset( sensor, config.temp_offset( sensor ) );
+
+  LOG.info( String( "sensor " ) + String( sensor ) + " reference " +
+            String( reference, 2 ) + " C, raw " +
+            String( r.temp_raw_celsius, 2 ) + " C, offset " +
+            String( config.temp_offset( sensor ), 2 ) + " C" );
+
+  return "ok";
+}
+
+String ConfigServer::clear_reference( unsigned sensor )
+{
+  if( sensor >= dht.sensor_count() )
+  {
+    return "sensor index out of range";
+  }
+
+  config.clear_temp_reference( sensor );
+  dht.set_temp_offset( sensor, 0 );
+
+  LOG.info( String( "sensor " ) + String( sensor ) + " reference cleared" );
+  return "ok";
+}
+
+String ConfigServer::set_password( const String & password )
+{
+  if( password.isEmpty() )
+  {
+    return "password must not be empty (use clear password instead)";
+  }
+
+  config.set_password_hash( sha256_hex( password ) );
+
+  LOG.info( "http password set" );
+  return "ok";
+}
+
+String ConfigServer::clear_password()
+{
+  config.clear_password();
+
+  LOG.info( "http password cleared" );
   return "ok";
 }
 
@@ -373,21 +619,24 @@ String ConfigServer::sensor_controls( unsigned sensor ) const
 {
   const String index = String( sensor );
 
+  const char *dis = disabled();
+
   if( dht.is_enabled( sensor ) )
   {
     return "<form action=\"/config\" style=\"margin:0\">"
            "<input type=\"hidden\" name=\"DisableSensor\" value=\"" + index + "\">"
-           "<input type=\"submit\" class=\"del\" value=\"disable\"></form>";
+           "<input type=\"submit\" class=\"del\" value=\"disable\"" + String( dis ) + "></form>";
   }
 
   return "<form action=\"/config\" style=\"margin:0\">"
          "<input type=\"hidden\" name=\"EnableSensor\" value=\"" + index + "\">"
-         "<input type=\"submit\" class=\"add\" value=\"enable\"></form>";
+         "<input type=\"submit\" class=\"add\" value=\"enable\"" + String( dis ) + "></form>";
 }
 
 String ConfigServer::render_page() const
 {
   const String name = config.effective_name( WiFi.macAddress() );
+  const char *dis = disabled();
 
   String page;
 
@@ -397,10 +646,34 @@ String ConfigServer::render_page() const
   page += STYLE;
   page += "</head><body><div class=\"wrap\">";
 
-  page += "<header><h1>" + html_escape( name ) + "</h1>";
+  page += "<header><div><h1>" + html_escape( name ) + "</h1>";
   page += "<div class=\"sub\">RemoteTemperatureSensor &middot; " +
-          WiFi.macAddress() + " &middot; " + WiFi.localIP().toString() + "</div>";
-  page += "</header>";
+          WiFi.macAddress() + " &middot; " + WiFi.localIP().toString() + "</div></div>";
+
+  page += "<div class=\"maint\">";
+
+  if( maintenance_active() )
+  {
+    page += "<span>maintenance " + maintenance_left() + "</span>";
+    page += "<form action=\"/config\"><input type=\"hidden\" name=\"Maintenance\" value=\"0\">"
+            "<input type=\"submit\" value=\"lock\"></form>";
+  }
+  else
+  {
+    page += "<span>maintenance off</span>";
+    page += "<form action=\"/config\"><input type=\"hidden\" name=\"Maintenance\" value=\"1\">"
+            "<input type=\"submit\" value=\"unlock\"></form>";
+  }
+
+  page += "</div></header>";
+
+  if( !maintenance_active() )
+  {
+    page += "<div class=\"card locked\"><h2>read only</h2>"
+            "<p>Everything below can be changed only in maintenance mode. "
+            "Press <b>unlock</b> in the header - it switches itself off again "
+            "after " + String( MAINTENANCE_TIMEOUT_MS / 60000 ) + " minutes.</p></div>";
+  }
 
   page += render_state();
 
@@ -408,7 +681,7 @@ String ConfigServer::render_page() const
   page += "<form action=\"/config\">"
           "<input name=\"SetName\" placeholder=\"name\" size=\"20\" value=\"" +
           html_escape( name ) + "\">"
-          "<input type=\"submit\" value=\"set name\"></form>";
+          "<input type=\"submit\" value=\"set name\"" + String( dis ) + "></form>";
   page += "<p class=\"muted\">The name is sent as <code>NAME=</code> in every "
           "datagram. Empty falls back to the compile time default from "
           "<code>secrets.h</code>, then to the MAC address.</p></div>";
@@ -419,18 +692,39 @@ String ConfigServer::render_page() const
           "whether the switch really cuts the supply.</p>";
   page += "<form action=\"/config\">"
           "<input type=\"hidden\" name=\"PowerCycle\" value=\"1\">"
-          "<input type=\"submit\" class=\"del\" value=\"power cycle now\"></form></div>";
+          "<input type=\"submit\" class=\"del\" value=\"power cycle now\"" + String( dis ) + "></form></div>";
 
   page += "<div class=\"card\"><h2>add udp target</h2>";
   page += "<form action=\"/config\">"
           "<input name=\"AddTargetIP\" placeholder=\"192.168.1.10\" size=\"18\">"
-          "<input type=\"submit\" class=\"add\" value=\"add target\"></form></div>";
+          "<input type=\"submit\" class=\"add\" value=\"add target\"" + String( dis ) + "></form></div>";
 
   page += "<div class=\"card\"><h2>add wlan</h2>";
   page += "<form action=\"/config\">"
           "<input name=\"AddWlanSsid\" placeholder=\"ssid\" size=\"18\">"
           "<input name=\"AddWlanPass\" placeholder=\"password\" size=\"18\">"
-          "<input type=\"submit\" class=\"add\" value=\"add wlan\"></form></div>";
+          "<input type=\"submit\" class=\"add\" value=\"add wlan\"" + String( dis ) + "></form></div>";
+
+  page += "<div class=\"card\"><h2>http password</h2>";
+
+  if( config.has_password() )
+  {
+    page += "<p>" + badge( "password set", "ok" ) +
+            " user <code>" + HTTP_USER + "</code></p>";
+    page += "<form action=\"/config\"><input type=\"hidden\" name=\"ClearPassword\" value=\"1\">"
+            "<input type=\"submit\" class=\"del\" value=\"clear password\"" + String( dis ) + "></form>";
+  }
+  else
+  {
+    page += "<p>" + badge( "open access", "warn" ) + " every client in the LAN can "
+            "read this page</p>";
+  }
+
+  page += "<form action=\"/config\">"
+          "<input name=\"SetPassword\" type=\"password\" placeholder=\"new password\" size=\"18\">"
+          "<input type=\"submit\" value=\"set password\"" + String( dis ) + "></form>";
+  page += "<p class=\"muted\">Basic auth over plain HTTP: it keeps casual "
+          "visitors out, it does not protect against sniffing.</p></div>";
 
   page += "<footer>also available as <code>/config?SetName=&lt;name&gt;</code>, "
           "<code>/config?AddTargetIP=&lt;ip&gt;</code>, "
@@ -449,6 +743,8 @@ String ConfigServer::render_page() const
  */
 String ConfigServer::render_state() const
 {
+  const char *dis = disabled();
+
   String out;
 
   // ---------------------------------------------------------------- device
@@ -469,7 +765,7 @@ String ConfigServer::render_state() const
   // --------------------------------------------------------------- sensors
   out += "<div class=\"card\"><h2>sensors</h2><table>";
   out += "<tr><th>#</th><th>name</th><th>gpio</th><th>state</th><th>temp</th>"
-         "<th>humidity</th><th>detail</th><th></th></tr>";
+         "<th>humidity</th><th>reference</th><th>detail</th><th></th></tr>";
 
   unsigned enabled_count = 0;
 
@@ -494,8 +790,17 @@ String ConfigServer::render_state() const
 
       if( r.valid )
       {
+        const float offset = dht.get_temp_offset( i );
+
         state = badge( "ok", "ok" );
         temp = "<span class=\"big\">" + String( r.temp_celsius, 1 ) + "</span> &deg;C";
+
+        if( offset != 0.0f )
+        {
+          temp += " <span class=\"muted\">(" + String( offset, 2 ) + " C offset, raw " +
+                  String( r.temp_raw_celsius, 2 ) + ")</span>";
+        }
+
         hum = "<span class=\"big\">" + String( r.humidity, 1 ) + "</span> %";
         detail = "age " + String( ( millis() - r.updated_at ) / 1000 ) + " s, " +
                  DhtReader::describe( r );
@@ -513,10 +818,33 @@ String ConfigServer::render_state() const
       }
     }
 
+    String reference = "<span class=\"muted\">-</span>";
+
+    if( on )
+    {
+      const String index = String( i );
+
+      if( config.has_temp_reference( i ) )
+      {
+        reference = String( config.temp_reference( i ), 1 ) + " &deg;C";
+        reference += " <form action=\"/config\" style=\"margin:0\">"
+                     "<input type=\"hidden\" name=\"ClearRef\" value=\"" + index + "\">"
+                     "<input type=\"submit\" class=\"del\" value=\"clear\""
+                     + String( dis ) + "></form>";
+      }
+
+      reference += "<form action=\"/config\" style=\"margin:.2em 0 0\">"
+                   "<input type=\"hidden\" name=\"SetRef\" value=\"" + index + "\">"
+                   "<input name=\"RefValue\" placeholder=\"real temp\" size=\"6\">"
+                   "<input type=\"submit\" class=\"del\" value=\"set\""
+                   + String( dis ) + "></form>";
+    }
+
     out += "<tr><td>" + String( i ) + "</td>";
     out += "<td class=\"muted\">" + html_escape( i < SENSOR_COUNT ? SENSOR_LABELS[i] : "" ) + "</td>";
     out += "<td>" + String( dht.sensor_pin( i ) ) + "</td>";
     out += "<td>" + state + "</td><td>" + temp + "</td><td>" + hum + "</td>";
+    out += "<td>" + reference + "</td>";
     out += "<td class=\"muted\">" + html_escape( detail ) + "</td>";
     out += "<td>" + sensor_controls( i ) + "</td></tr>";
   }
@@ -575,7 +903,7 @@ String ConfigServer::render_state() const
       {
         out += "<form action=\"/config\" style=\"margin:0\">"
                "<input type=\"hidden\" name=\"DelTargetIP\" value=\"" + text + "\">"
-               "<input type=\"submit\" class=\"del\" value=\"remove\"></form>";
+               "<input type=\"submit\" class=\"del\" value=\"remove\"" + String( dis ) + "></form>";
       }
 
       out += "</td></tr>";
@@ -591,7 +919,7 @@ String ConfigServer::render_state() const
       out += "<tr><td>" + text + "</td><td class=\"muted\">nvs</td><td>"
              "<form action=\"/config\" style=\"margin:0\">"
              "<input type=\"hidden\" name=\"DelTargetIP\" value=\"" + text + "\">"
-             "<input type=\"submit\" class=\"del\" value=\"remove\"></form></td></tr>";
+             "<input type=\"submit\" class=\"del\" value=\"remove\"" + String( dis ) + "></form></td></tr>";
       listed++;
     }
   }
@@ -626,7 +954,7 @@ String ConfigServer::render_state() const
            ( active ? badge( "connected", "ok" ) : String( "" ) ) +
            "<form action=\"/config\" style=\"margin:0\">"
            "<input type=\"hidden\" name=\"DelWlan\" value=\"" + html_escape( ssid ) + "\">"
-           "<input type=\"submit\" class=\"del\" value=\"remove\"></form></td></tr>";
+           "<input type=\"submit\" class=\"del\" value=\"remove\"" + String( dis ) + "></form></td></tr>";
   }
 
   if( config.wlan_count() == 0 )
@@ -651,6 +979,8 @@ String ConfigServer::render_json() const
   out += ",\"reset_reason\":\"" + reset_reason + "\"";
   out += ",\"free_heap\":" + String( ESP.getFreeHeap() );
   out += ",\"power_cycles\":" + String( dht.get_power_cycles() );
+  out += ",\"maintenance\":" + String( maintenance_active() ? "true" : "false" );
+  out += ",\"password\":" + String( config.has_password() ? "true" : "false" );
 
   out += ",\"sensors\":[";
 
@@ -676,6 +1006,10 @@ String ConfigServer::render_json() const
       out += ",\"age_s\":" + String( ( millis() - r.updated_at ) / 1000 );
     }
 
+    out += ",\"temp_raw_c\":" + String( isnan( r.temp_raw_celsius ) ? 0.0f : r.temp_raw_celsius, 2 );
+    out += ",\"temp_offset_c\":" + String( dht.get_temp_offset( i ), 2 );
+    out += ",\"reference_c\":";
+    out += config.has_temp_reference( i ) ? String( config.temp_reference( i ), 2 ) : "null";
     out += ",\"result\":\"";
     out += DhtReader::result_name( r.last_result );
     out += "\",\"detail\":\"";

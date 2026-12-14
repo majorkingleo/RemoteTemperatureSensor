@@ -213,6 +213,11 @@ GET /config    303 redirect back to /
 ### 3.3 Config commands (final set)
 
 ```
+Maintenance=1               # every other action needs this, auto-off 10 min
+SetRef=<n>&RefValue=<temp>  # temperature reference -> calibration offset
+ClearRef=<n>
+SetPassword=<pw>            # http basic auth, sha256 hash in NVS
+ClearPassword=1
 SetName=<name>              # device name, sent as NAME= in every datagram
 EnableSensor=<n>            # DHT22 n is present
 DisableSensor=<n>           # DHT22 n is not present
@@ -232,6 +237,8 @@ no recompile and produces no warnings.
 Namespace `"sensor"`:
 
 - `name` (empty = compile time default from `secrets.h`, then MAC)
+- `ref_value_<n>`, `ref_raw_<n>` (temperature reference, offset = value - raw)
+- `pw_hash` (sha256 of the http password, empty = open access)
 - `sensor_mask` (bit per DHT22; unset = all compile time sensors enabled)
 - `target_count`, `target_ip_<n>` (max 8)
 - `wlan_count`, `wlan_ssid_<n>`, `wlan_pass_<n>` (max 8)

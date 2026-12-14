@@ -9,6 +9,7 @@
 #include "DeviceConfig.h"
 #include "DhtReader.h"
 #include "SendAction.h"
+#include "SensorConfig.h"
 
 /*
  * Small admin interface on port 80.
@@ -19,6 +20,11 @@
  *
  * The config actions are simple GET parameters, so curl/wget can drive them:
  *
+ *   /config?Maintenance=1        enable the config buttons (auto off after 10 min)
+ *   /config?SetRef=0&RefValue=21.5  temperature reference for sensor 0
+ *   /config?ClearRef=0
+ *   /config?SetPassword=<pw>        require http basic auth from now on
+ *   /config?ClearPassword=1
  *   /config?SetName=balcony
  *   /config?EnableSensor=0        /config?DisableSensor=1
  *   /config?PowerCycle=1          force a sensor power cycle now
@@ -54,6 +60,10 @@ protected:
   String reset_reason;
   bool handlers_registered = false;
 
+  // config changes are only accepted while maintenance mode is on, so a stray
+  // click cannot change anything
+  unsigned long maintenance_until = 0;
+
   void handle_root();
   void handle_config();
   void handle_status();
@@ -75,6 +85,17 @@ protected:
   String del_target( const String & ip );
   String set_name( const String & name );
   String set_sensor( unsigned sensor, bool enabled );
+  String set_reference( unsigned sensor, const String & value );
+  String clear_reference( unsigned sensor );
+  String set_password( const String & password );
+  String clear_password();
+
+  bool maintenance_active() const;
+  String maintenance_left() const;
+  const char *disabled() const;
+
+  bool check_auth();
+  void request_auth();
 
   String badge( const String & text, const char *kind ) const;
   String sensor_controls( unsigned sensor ) const;

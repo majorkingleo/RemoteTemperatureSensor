@@ -81,6 +81,13 @@ constexpr unsigned long DHT_POWER_ON_SETTLE_MS = 2000;
 // admin interface (status page + config actions)
 constexpr unsigned WEB_SERVER_PORT = 80;
 
+// user name for http basic auth; the password is set over the web interface
+constexpr const char *HTTP_USER = "admin";
+
+// maintenance mode enables the config buttons and switches itself off again
+// after this time, so it cannot stay open by accident
+constexpr unsigned long MAINTENANCE_TIMEOUT_MS = 10ul * 60ul * 1000ul;
+
 // --------------------------------------------------------------- networking
 
 // UDP port of the server (same as the UselessPope-Broker ButtonListener)

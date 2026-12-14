@@ -235,6 +235,12 @@ void setup()
   for( unsigned i = 0; i < dht.sensor_count(); i++ )
   {
     dht.set_enabled( i, device_config.sensor_enabled( i ) );
+
+    // calibration from a reference measurement survives a reboot
+    if( device_config.has_temp_reference( i ) )
+    {
+      dht.set_temp_offset( i, device_config.temp_offset( i ) );
+    }
   }
 
   status_led.set_state( StatusLed::State::WIFI_CONNECTING );

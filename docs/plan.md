@@ -212,6 +212,13 @@ Currently implemented endpoints:
 Config actions (all `GET`, so `curl`/`wget` and browser forms both work):
 
 ```
+/config?Maintenance=1                     (required for every action below)
+
+/config?SetRef=0&RefValue=21.5            temperature reference for sensor 0
+/config?ClearRef=0
+/config?SetPassword=<pw>
+/config?ClearPassword=1
+
 /config?SetName=balcony
 
 /config?EnableSensor=0
@@ -223,6 +230,11 @@ Config actions (all `GET`, so `curl`/`wget` and browser forms both work):
 /config?AddWlan=MyWiFi%7Csecret          (the '|' separator, url encoded)
 /config?DelWlan=MyWiFi
 ```
+
+Maintenance mode gates every action (auto-off after 10 minutes), and an optional
+HTTP basic password protects the whole page. A temperature reference per sensor
+gives a calibration offset: `offset = reference - raw_at_set`, applied to every
+later reading.
 
 Scope kept deliberately small: a device name, enabling/disabling the DHT22
 sensors, and add/remove for explicit UDP targets (IP only, no port, no

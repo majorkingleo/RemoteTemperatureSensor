@@ -521,6 +521,33 @@ bool DhtReader::sensor_error() const
   return !has_valid_reading();
 }
 
+void DhtReader::set_temp_offset( unsigned sensor, float offset )
+{
+  if( sensor >= MAX_SENSORS )
+  {
+    return;
+  }
+
+  temp_offset[sensor] = offset;
+
+  // the stored value is the corrected one, so it has to be recomputed even
+  // when the sensor is not re-read in this cycle
+  Reading &r = readings[sensor];
+
+  if( r.valid && !isnan( r.temp_raw_celsius ) )
+  {
+    r.temp_celsius = r.temp_raw_celsius + offset;
+  }
+
+  LOG.info( String( "sensor " ) + String( sensor ) + " temperature offset " +
+            String( offset, 2 ) + " C" );
+}
+
+float DhtReader::get_temp_offset( unsigned sensor ) const
+{
+  return sensor < MAX_SENSORS ? temp_offset[sensor] : 0.0f;
+}
+
 bool DhtReader::in_failure_run( unsigned sensor ) const
 {
   if( sensor >= SENSOR_COUNT || sensor >= MAX_SENSORS )
