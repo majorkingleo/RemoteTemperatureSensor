@@ -16,9 +16,12 @@ namespace
     "--accent:#2563eb;--accent2:#06b6d4;--ok:#059669;--bad:#dc2626;--warn:#d97706;"
     "--okbg:#dcfce7;--badbg:#fee2e2;--warnbg:#fef3c7}"
     "*{box-sizing:border-box}"
-    "body{margin:0;padding:1.4em;background:var(--bg);color:var(--fg);"
+    "body{margin:0;padding:1.2em;background:var(--bg);color:var(--fg);"
     "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px}"
-    ".wrap{max-width:56em;margin:0 auto}"
+    ".wrap{width:100%}"
+    ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(26em,1fr));"
+    "gap:1em;align-items:start;margin-bottom:1em}"
+    ".grid>.card{margin-bottom:0;height:100%}"
     "header{background:linear-gradient(135deg,var(--accent),var(--accent2));"
     "color:#fff;border-radius:12px;padding:1em 1.2em;margin-bottom:1.2em;"
     "box-shadow:0 6px 18px rgba(37,99,235,.25);display:flex;gap:1em;"
@@ -677,6 +680,8 @@ String ConfigServer::render_page() const
 
   page += render_state();
 
+  page += "<div class=\"grid\">";
+
   page += "<div class=\"card\"><h2>device name</h2>";
   page += "<form action=\"/config\">"
           "<input name=\"SetName\" placeholder=\"name\" size=\"20\" value=\"" +
@@ -725,6 +730,8 @@ String ConfigServer::render_page() const
           "<input type=\"submit\" value=\"set password\"" + String( dis ) + "></form>";
   page += "<p class=\"muted\">Basic auth over plain HTTP: it keeps casual "
           "visitors out, it does not protect against sniffing.</p></div>";
+
+  page += "</div>";  // .grid
 
   page += "<footer>also available as <code>/config?SetName=&lt;name&gt;</code>, "
           "<code>/config?AddTargetIP=&lt;ip&gt;</code>, "

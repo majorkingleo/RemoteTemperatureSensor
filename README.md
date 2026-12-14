@@ -102,6 +102,9 @@ The device serves a status page and accepts configuration over HTTP on port 80:
 
 ### Maintenance mode
 
+The page uses the full browser width; the action cards flow into as many
+columns as fit.
+
 The page opens **read-only**. Every config button is disabled until maintenance
 mode is switched on with **unlock** in the top right corner. It switches itself
 off again after 10 minutes, so it cannot stay open by accident. The check is
