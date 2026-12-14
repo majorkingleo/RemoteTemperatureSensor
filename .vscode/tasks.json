@@ -38,6 +38,22 @@
       }
     },
     {
+      "label": "Arduino: Update IntelliSense DB",
+      "group": "build",
+      "detail": "arduino-cli compile --only-compilation-database -> build/compile_commands.json",
+      "type": "shell",
+      "command": "bash scripts/compile.sh --compdb",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
       "label": "Arduino: Clean & Compile",
       "detail": "arduino-cli compile --clean",
       "type": "shell",

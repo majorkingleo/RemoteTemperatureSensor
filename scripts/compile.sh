@@ -5,6 +5,8 @@
 #   ./scripts/compile.sh                       # compile
 #   ./scripts/compile.sh --clean               # rebuild from scratch
 #   ./scripts/compile.sh --upload -p /dev/ttyUSB0
+#   ./scripts/compile.sh --compdb              # only refresh the IntelliSense
+#                                              # database (build/compile_commands.json)
 #
 # Environment:
 #   FQBN          board to build for (default: esp32:esp32:esp32)
@@ -18,6 +20,21 @@ readonly REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly SKETCH_DIR="${SKETCH_DIR:-${REPO_ROOT}/Sensor}"
 readonly FQBN="${FQBN:-esp32:esp32:esp32}"
 readonly WARNINGS="${WARNINGS:-default}"
+
+# A fixed build path keeps the object files between runs (much faster) and
+# makes build/compile_commands.json available at a stable location for the
+# VS Code C/C++ extension.
+readonly BUILD_DIR="${BUILD_DIR:-${REPO_ROOT}/build}"
+
+COMPDB_ONLY=false
+ARGS=()
+
+for arg in "$@"; do
+  case "$arg" in
+    --compdb) COMPDB_ONLY=true ;;
+    *)        ARGS+=("$arg") ;;
+  esac
+done
 
 error()
 {
@@ -53,8 +70,22 @@ find_arduino_cli()
 
 arduino_cli="$(find_arduino_cli)"
 
-"$arduino_cli" compile \
-  --fqbn "$FQBN" \
-  --warnings "$WARNINGS" \
-  "$@" \
-  "$SKETCH_DIR"
+mkdir -p "$BUILD_DIR"
+
+if [[ "$COMPDB_ONLY" == true ]]; then
+  "$arduino_cli" compile \
+    --fqbn "$FQBN" \
+    --build-path "$BUILD_DIR" \
+    --only-compilation-database \
+    "$SKETCH_DIR"
+else
+  "$arduino_cli" compile \
+    --fqbn "$FQBN" \
+    --warnings "$WARNINGS" \
+    --build-path "$BUILD_DIR" \
+    ${ARGS[@]+"${ARGS[@]}"} \
+    "$SKETCH_DIR"
+fi
+
+# turn the arduino-cli database into one the C/C++ extension can index
+python3 "${REPO_ROOT}/scripts/gen_compile_commands.py"
