@@ -124,6 +124,37 @@ All of them are far above what this circuit uses.
 With V_CEsat well below 0.1 V at these currents, the sensor GND sits
 practically on board GND — no effect on the 3.3 V supply or the data line.
 
+### Measured values / what a wrong topology looks like
+
+The switch must sit in the **GND** path (low side). If the BC337 ends up in the
+**VCC** path instead, it works as an emitter follower and the sensor never gets
+the full 3.3 V:
+
+| Measurement (at the sensor pins) | Low side (correct) | High side (wrong) |
+|---|---|---|
+| sensor supply while ON | **3.25 V** (Vcc − V_CEsat) | **2.26 V** (3.3 V − V_BE − I_B·R_B) |
+| sensor supply while OFF | **0 V** | **3.26 V** (phantom feed, see below) |
+
+2.26 V was actually measured on this build: the DHT22 then runs below its
+minimum supply of 3.3 V, which shows up as random `no response` reads.
+
+### Phantom powering through the data line
+
+DHT22 **modules** carry a 10 kΩ pullup from DATA to VCC. With the supply
+switched off but DATA still pulled up, the sensor is fed through
+`3.3 V → pullup → DATA → module pullup → VCC` and keeps its state - a power
+cycle that never resets anything (measured 3.26 V on a "powered off" sensor).
+
+Two things are needed:
+
+1. The switch in the GND path (see above).
+2. The firmware holds DATA **low** while the supply is off
+   (`DhtReader::set_power()`), so that path is closed.
+
+Verification: with `/config?PowerCycle=1` triggered from the page, the voltage
+at the sensor must drop to ~0 V for 2 s - measure at the sensor's own VCC/GND
+pins, not against board GND.
+
 ### Pinout warning
 
 The BC337-xBK is **C-B-E** in TO-92. Many other TO-92 NPN parts (BC547,

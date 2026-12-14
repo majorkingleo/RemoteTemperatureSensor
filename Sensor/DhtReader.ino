@@ -337,9 +337,32 @@ void DhtReader::start_power_cycle( unsigned long now )
   state = State::READ_NEXT;
 }
 
+/*
+ * Switches the sensor supply and - just as important - the data lines.
+ *
+ * DHT22 modules carry a 10 kOhm pullup from DATA to VCC. With the supply
+ * switched off but DATA still pulled up, the sensor is fed through that path
+ * and never really loses power: measured 3.26 V on a sensor whose switch was
+ * supposedly open, which is why power cycling did not clear a lockup at all.
+ * Holding DATA low while the supply is off removes that path.
+ */
 void DhtReader::set_power( bool on )
 {
   digitalWrite( PIN_DHT_POWER, on ? HIGH : LOW );
+
+  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  {
+    if( on )
+    {
+      pinMode( SENSOR_PINS[i], INPUT_PULLUP );
+      continue;
+    }
+
+    // drive the line low instead of leaving the pullup to phantom-power the
+    // sensor through DATA -> VCC
+    digitalWrite( SENSOR_PINS[i], LOW );
+    pinMode( SENSOR_PINS[i], OUTPUT );
+  }
 }
 
 /*
