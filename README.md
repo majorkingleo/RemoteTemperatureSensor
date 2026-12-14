@@ -20,6 +20,15 @@ lines over UDP, and serves a small admin page on port 80 for additional UDP
 targets and WLAN credentials. Phase 2 (broker integration) is planned only, see
 [docs/implementation-plan-low-cost-agent.md](docs/implementation-plan-low-cost-agent.md).
 
+## License
+
+BSD-3-Clause, see [LICENSE](LICENSE) - Copyright (c) 2026 Martin Oberzalek.
+
+Exception: `Sensor/MultiWiFi.*` is vendored from
+[Arduino_MultiWiFi](https://github.com/arduino-libraries/Arduino_MultiWiFi)
+under the Mozilla Public License 2.0, see
+[Sensor/MultiWifi.LICENSE.txt](Sensor/MultiWifi.LICENSE.txt).
+
 ## Documentation
 
 | Document | Content |

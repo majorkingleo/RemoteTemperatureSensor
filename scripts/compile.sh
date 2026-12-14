@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 Martin Oberzalek
 #
 # Compiles the Sensor sketch with the Arduino CLI.
 #

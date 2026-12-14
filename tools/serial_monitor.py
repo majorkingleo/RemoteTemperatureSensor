@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 Martin Oberzalek
 """Dump the console output of the Sensor ESP32 and stop on Ctrl+C.
 
 The board talks over UART0 through the CP2102 bridge, so the port is opened

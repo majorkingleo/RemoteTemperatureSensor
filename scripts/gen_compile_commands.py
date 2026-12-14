@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 Martin Oberzalek
 """Make the arduino-cli compilation database usable for VS Code.
 
 arduino-cli writes build/compile_commands.json with two things that stop

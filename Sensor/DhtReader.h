@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-FileCopyrightText: 2026 Martin Oberzalek
+
 #ifndef DHT_READER_H
 #define DHT_READER_H
 

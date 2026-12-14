@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-FileCopyrightText: 2026 Martin Oberzalek
+
 #ifndef STATUS_LED_H
 #define STATUS_LED_H
 

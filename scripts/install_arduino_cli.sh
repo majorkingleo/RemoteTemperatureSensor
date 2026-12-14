@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 Martin Oberzalek
 #
 # Installs the Arduino CLI on CachyOS / Arch Linux.
 #

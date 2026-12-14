@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 Martin Oberzalek
 """UDP listener for the RemoteTemperatureSensor.
 
 Receives the KEY=VALUE;... datagrams on port 22000:
