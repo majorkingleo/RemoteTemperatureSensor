@@ -265,6 +265,78 @@ Caveats:
 - The page is built into a `String` per request (~4 KB transiently). Measured
   cost of the whole feature: ~56 KB flash, ~0.5 KB static RAM.
 
+## WiFi provisioning without an initial WLAN (planned, not implemented)
+
+Status: design only. Today the device needs at least one network in
+`secrets.h` (`WIFI_NETWORKS`) or in NVS, otherwise `connect_wifi()` fails and
+`loop()` retries every 30 s forever - the web interface is never reachable and
+only a serial reflash helps.
+
+Solution: a **fallback SoftAP with a captive portal**, plus a serial command as
+the always-available rescue path.
+
+### Trigger
+
+Switch to access point mode when either
+
+- there are **no credentials at all** (0 in `secrets.h` and 0 in NVS), or
+- **N connection attempts failed** (`WIFI_FAILURES_BEFORE_AP`, e.g. 3 attempts
+  ≈ 5 min) - covers a changed router, a new WLAN password or a typo saved over
+  the web form.
+
+### Access point
+
+- SSID: `Sensor-<last 3 bytes of the MAC>` (prefix `AP_SSID_PREFIX`).
+- WPA2 password: `AP_PASSWORD` from `SensorConfig.h` (no open AP). Optionally
+  derive it and print it on the serial console at boot.
+- IP: `192.168.4.1` (ESP32 default for `WiFi.softAP()`).
+- `WiFi.mode(WIFI_AP)`; no STA attempt while in AP mode, so it cannot flap.
+- The DHT22 measurement keeps running; UDP sending stays off (`send_action`
+  does not exist without a connection).
+
+### Captive portal
+
+- `DNSServer` in `loop()` answers every DNS query with `192.168.4.1`, so the
+  phone/laptop opens the config page by itself after joining.
+- The **existing** `ConfigServer` page is served over the AP. It already has
+  the "add wlan" form (`/config?AddWlanSsid=..&AddWlanPass=..`), which stores
+  the credentials with `device_config.add_wlan()` into NVS.
+- After a WLAN was added in AP mode: `ESP.restart()` and boot into STA mode.
+- A banner marks the page as *provisioning mode* while there is no WLAN.
+
+### Serial rescue path
+
+While not connected, the firmware accepts one line on the 115200 console:
+
+```
+wlan MyWiFi|secret
+```
+
+which calls `device_config.add_wlan()` and retries immediately. Works with
+`tools/serial_monitor.py` and never depends on the AP or the router.
+
+### Code impact
+
+| File | Change |
+|------|--------|
+| `Sensor/Sensor.ino` | `has_credentials()`, failure counter, `start_ap_mode()` (softAP + DNSServer + `config_server.begin()`), serial command reader, restart after provisioning |
+| `Sensor/ConfigServer.ino` | `local_ip()` helper (`WiFi.softAPIP()` while in AP mode instead of `WiFi.localIP()`), provisioning banner, reboot after adding a WLAN in AP mode |
+| `Sensor/SensorConfig.h` | `AP_SSID_PREFIX`, `AP_PASSWORD`, `WIFI_FAILURES_BEFORE_AP`, `AP_TIMEOUT_MS` |
+
+`WiFi.softAP()` and `DNSServer` are part of the Arduino-ESP32 core, no new
+dependency.
+
+### Cost / risks
+
+- ~3-5 KB flash, ~10-20 KB heap while the AP is up (SoftAP buffers).
+- An open AP would be unacceptable -> password protected; the config page keeps
+  its own basic auth (and stays open to anyone who knows the AP password if no
+  http password is set - same rule as today).
+- The AP must not stay on forever: `AP_TIMEOUT_MS` (e.g. 15 min) or stay until
+  provisioned. A timeout is safer.
+- Recovery from a bad saved WLAN: the failed-attempt trigger brings the AP back
+  automatically.
+
 ## Config / persistence (NVS)
 
 Config received over the return path should survive a reboot. This works on the
