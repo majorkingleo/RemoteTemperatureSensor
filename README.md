@@ -8,6 +8,10 @@ state.
 Derived from [UselessPope-RemoteButton](../UselessPope-RemoteButton): the WiFi
 handling, the UDP message format and the NeoPixel code were reused from there.
 
+## Info
+
+This project was vibe coded via deepseek
+
 ## Status
 
 Phase 1 (firmware MVP) and Phase 3 (HTTP config interface) are implemented: the
