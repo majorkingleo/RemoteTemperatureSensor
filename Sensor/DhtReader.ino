@@ -115,18 +115,32 @@ String DhtReader::describe( const Reading & r )
 
 void DhtReader::begin()
 {
+  // the compile time pin assignment, indexed by sensor number
+  static const unsigned pins[] = { PIN_DHT22_0, PIN_DHT22_1 };
+
+  static_assert( SENSOR_COUNT <= sizeof( pins ) / sizeof( pins[0] ),
+                 "SENSOR_COUNT is larger than the pin table" );
+
+  sensors.assign( SENSOR_COUNT, SensorState() );
+
+  for( unsigned i = 0; i < sensors.size(); i++ )
+  {
+    sensors[i].pin = pins[i];
+    sensors[i].enabled = true;
+  }
+
+  // set_power() also drives the data pins, so the pins must be known first
   pinMode( PIN_DHT_POWER, OUTPUT );
   set_power( true );
 
-  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  for( unsigned i = 0; i < sensors.size(); i++ )
   {
-    enabled[i] = true;
-    pinMode( SENSOR_PINS[i], INPUT_PULLUP );
+    pinMode( sensors[i].pin, INPUT_PULLUP );
 
-    LOG.info( String( "DHT22 " ) + String( i ) + " on GPIO" + String( SENSOR_PINS[i] ) );
+    LOG.info( String( "DHT22 " ) + String( i ) + " on GPIO" + String( sensors[i].pin ) );
   }
 
-  LOG.info( String( "DHT22 sensors configured: " ) + String( SENSOR_COUNT ) );
+  LOG.info( String( "DHT22 sensors configured: " ) + String( sensors.size() ) );
 
   state = State::SETTLE;
   deadline = millis() + DHT_POWER_ON_SETTLE_MS;
@@ -158,12 +172,12 @@ void DhtReader::run()
       return;
 
     case State::READ_NEXT:
-      while( next_sensor < SENSOR_COUNT && next_sensor < MAX_SENSORS && !enabled[next_sensor] )
+      while( next_sensor < sensors.size() && !sensors[next_sensor].enabled )
       {
         next_sensor++;
       }
 
-      if( next_sensor >= SENSOR_COUNT || next_sensor >= MAX_SENSORS )
+      if( next_sensor >= sensors.size() )
       {
         state = State::CYCLE_WAIT;
         deadline = cycle_start + DHT_SAMPLE_INTERVAL_MS;
@@ -201,9 +215,9 @@ void DhtReader::run()
       set_power( true );
 
       // the sensors were power cycled: give them a fresh chance
-      for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+      for( unsigned i = 0; i < sensors.size(); i++ )
       {
-        failures[i] = 0;
+        sensors[i].failures = 0;
       }
 
       state = State::SETTLE;
@@ -214,48 +228,49 @@ void DhtReader::run()
 
 void DhtReader::read_sensor( unsigned sensor, unsigned long now )
 {
-  Reading &r = readings[sensor];
+  SensorState &s = sensors[sensor];
+  Reading &r = s.reading;
 
-  if( disabled[sensor] )
+  if( s.disabled )
   {
-    if( now < reprobe_after[sensor] )
+    if( now < s.reprobe_after )
     {
       return;
     }
 
     // re-probe window: give the sensor another chance
-    disabled[sensor] = false;
-    never_answered[sensor] = 0;
+    s.disabled = false;
+    s.never_answered = 0;
 
     LOG.info( String( "sensor " ) + String( sensor ) + " re-probing" );
   }
 
-  r.last_result = read_raw( SENSOR_PINS[sensor], r );
+  r.last_result = read_raw( s.pin, r );
 
   if( r.last_result != Result::OK )
   {
-    if( failures[sensor] == 0 )
+    if( s.failures == 0 )
     {
-      down_since[sensor] = now;
-      power_cycles_at_run_start[sensor] = power_cycles;
-      power_cycle_warning_done[sensor] = false;
+      s.down_since = now;
+      s.power_cycles_at_run_start = power_cycles;
+      s.power_cycle_warning_done = false;
     }
 
-    failures[sensor]++;
+    s.failures++;
     r.valid = false;
 
-    if( !ever_valid[sensor] )
+    if( !s.ever_valid )
     {
-      never_answered[sensor]++;
+      s.never_answered++;
     }
 
     const String head = String( "sensor " ) + String( sensor ) + " read failed (" +
-                        String( failures[sensor] ) + "/" +
+                        String( s.failures ) + "/" +
                         String( DHT_FAILURES_BEFORE_RESET ) + "): ";
 
     // attempt 1 only gets the plain reason (a single glitch is not worth a
     // wall of numbers), every retry adds the timings so the cause is visible
-    if( failures[sensor] == 1 )
+    if( s.failures == 1 )
     {
       LOG.warn( head + result_name( r.last_result ) );
     }
@@ -264,10 +279,10 @@ void DhtReader::read_sensor( unsigned sensor, unsigned long now )
       LOG.warn( head + describe( r ) );
     }
 
-    if( !ever_valid[sensor] && never_answered[sensor] >= DHT_NEVER_ANSWERED_READS )
+    if( !s.ever_valid && s.never_answered >= DHT_NEVER_ANSWERED_READS )
     {
-      disabled[sensor] = true;
-      reprobe_after[sensor] = now + DHT_REPROBE_MS;
+      s.disabled = true;
+      s.reprobe_after = now + DHT_REPROBE_MS;
 
       LOG.warn( String( "sensor " ) + String( sensor ) + " never answered, disabling it; "
                 "check wiring and the pullup. next try in " +
@@ -277,27 +292,27 @@ void DhtReader::read_sensor( unsigned sensor, unsigned long now )
     return;
   }
 
-  if( disabled[sensor] || never_answered[sensor] > 0 )
+  if( s.disabled || s.never_answered > 0 )
   {
     LOG.info( String( "sensor " ) + String( sensor ) + " is answering again" );
   }
 
   // a sensor that was failing and is back: this is the line that tells whether
   // power cycling helped at all
-  if( failures[sensor] > 0 )
+  if( s.failures > 0 )
   {
     LOG.info( String( "sensor " ) + String( sensor ) + " recovered after " +
-              String( ( now - down_since[sensor] ) / 1000 ) + " s and " +
-              String( power_cycles - power_cycles_at_run_start[sensor] ) +
+              String( ( now - s.down_since ) / 1000 ) + " s and " +
+              String( power_cycles - s.power_cycles_at_run_start ) +
               " power cycle(s)" );
   }
 
   r.valid = true;
   r.updated_at = now;
 
-  failures[sensor] = 0;
-  never_answered[sensor] = 0;
-  ever_valid[sensor] = true;
+  s.failures = 0;
+  s.never_answered = 0;
+  s.ever_valid = true;
 }
 
 /*
@@ -306,9 +321,11 @@ void DhtReader::read_sensor( unsigned sensor, unsigned long now )
  */
 void DhtReader::start_power_cycle( unsigned long now )
 {
-  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  for( unsigned i = 0; i < sensors.size(); i++ )
   {
-    if( !enabled[i] || disabled[i] || failures[i] < DHT_FAILURES_BEFORE_RESET || !ever_valid[i] )
+    SensorState &s = sensors[i];
+
+    if( !s.enabled || s.disabled || s.failures < DHT_FAILURES_BEFORE_RESET || !s.ever_valid )
     {
       continue;
     }
@@ -318,11 +335,11 @@ void DhtReader::start_power_cycle( unsigned long now )
     power_cycles++;
     set_power( false );
 
-    const unsigned cycles_in_run = power_cycles - power_cycles_at_run_start[i];
+    const unsigned cycles_in_run = power_cycles - s.power_cycles_at_run_start;
 
-    if( !power_cycle_warning_done[i] && cycles_in_run >= DHT_POWER_CYCLE_WARN_AFTER )
+    if( !s.power_cycle_warning_done && cycles_in_run >= DHT_POWER_CYCLE_WARN_AFTER )
     {
-      power_cycle_warning_done[i] = true;
+      s.power_cycle_warning_done = true;
 
       LOG.warn( String( "sensor " ) + String( i ) + ": still silent after " +
                 String( cycles_in_run ) + " power cycles - the power switch may not "
@@ -353,18 +370,18 @@ void DhtReader::set_power( bool on )
 {
   digitalWrite( PIN_DHT_POWER, on ? HIGH : LOW );
 
-  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  for( const SensorState &s : sensors )
   {
     if( on )
     {
-      pinMode( SENSOR_PINS[i], INPUT_PULLUP );
+      pinMode( s.pin, INPUT_PULLUP );
       continue;
     }
 
     // drive the line low instead of leaving the pullup to phantom-power the
     // sensor through DATA -> VCC
-    digitalWrite( SENSOR_PINS[i], LOW );
-    pinMode( SENSOR_PINS[i], OUTPUT );
+    digitalWrite( s.pin, LOW );
+    pinMode( s.pin, OUTPUT );
   }
 }
 
@@ -520,11 +537,25 @@ DhtReader::Result DhtReader::read_raw( unsigned pin, Reading &reading )
   return Result::OK;
 }
 
+unsigned DhtReader::sensor_pin( unsigned sensor ) const
+{
+  return sensor < sensors.size() ? sensors[sensor].pin : 0;
+}
+
+const DhtReader::Reading &DhtReader::reading( unsigned sensor ) const
+{
+  // out of range returns a default constructed reading instead of reading past
+  // the vector
+  static const Reading empty;
+
+  return sensor < sensors.size() ? sensors[sensor].reading : empty;
+}
+
 bool DhtReader::has_valid_reading() const
 {
-  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  for( const SensorState &s : sensors )
   {
-    if( enabled[i] && readings[i].valid )
+    if( s.enabled && s.reading.valid )
     {
       return true;
     }
@@ -549,16 +580,18 @@ bool DhtReader::sensor_error() const
 
 void DhtReader::set_temp_offset( unsigned sensor, float offset )
 {
-  if( sensor >= MAX_SENSORS )
+  if( sensor >= sensors.size() )
   {
     return;
   }
 
-  temp_offset[sensor] = offset;
+  SensorState &s = sensors[sensor];
+
+  s.temp_offset = offset;
 
   // the stored value is the corrected one, so it has to be recomputed even
   // when the sensor is not re-read in this cycle
-  Reading &r = readings[sensor];
+  Reading &r = s.reading;
 
   if( r.valid && !isnan( r.temp_raw_celsius ) )
   {
@@ -571,17 +604,17 @@ void DhtReader::set_temp_offset( unsigned sensor, float offset )
 
 float DhtReader::get_temp_offset( unsigned sensor ) const
 {
-  return sensor < MAX_SENSORS ? temp_offset[sensor] : 0.0f;
+  return sensor < sensors.size() ? sensors[sensor].temp_offset : 0.0f;
 }
 
 bool DhtReader::in_failure_run( unsigned sensor ) const
 {
-  if( sensor >= SENSOR_COUNT || sensor >= MAX_SENSORS )
+  if( sensor >= sensors.size() )
   {
     return false;
   }
 
-  return failures[sensor] > 0;
+  return sensors[sensor].failures > 0;
 }
 
 unsigned long DhtReader::down_for_ms( unsigned sensor ) const
@@ -591,7 +624,7 @@ unsigned long DhtReader::down_for_ms( unsigned sensor ) const
     return 0;
   }
 
-  return millis() - down_since[sensor];
+  return millis() - sensors[sensor].down_since;
 }
 
 unsigned DhtReader::power_cycles_in_run( unsigned sensor ) const
@@ -601,7 +634,7 @@ unsigned DhtReader::power_cycles_in_run( unsigned sensor ) const
     return 0;
   }
 
-  return power_cycles - power_cycles_at_run_start[sensor];
+  return power_cycles - sensors[sensor].power_cycles_at_run_start;
 }
 
 /*
@@ -612,14 +645,14 @@ void DhtReader::force_power_cycle()
 {
   power_cycles++;
 
-  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  for( SensorState &s : sensors )
   {
-    failures[i] = 0;
-    never_answered[i] = 0;
-    disabled[i] = false;
-    reprobe_after[i] = 0;
-    down_since[i] = 0;
-    readings[i].valid = false;
+    s.failures = 0;
+    s.never_answered = 0;
+    s.disabled = false;
+    s.reprobe_after = 0;
+    s.down_since = 0;
+    s.reading.valid = false;
   }
 
   set_power( false );
@@ -633,19 +666,19 @@ void DhtReader::force_power_cycle()
 
 bool DhtReader::is_enabled( unsigned sensor ) const
 {
-  if( sensor >= SENSOR_COUNT || sensor >= MAX_SENSORS )
+  if( sensor >= sensors.size() )
   {
     return false;
   }
 
-  return enabled[sensor];
+  return sensors[sensor].enabled;
 }
 
 bool DhtReader::any_enabled() const
 {
-  for( unsigned i = 0; i < SENSOR_COUNT && i < MAX_SENSORS; i++ )
+  for( const SensorState &s : sensors )
   {
-    if( enabled[i] )
+    if( s.enabled )
     {
       return true;
     }
@@ -661,25 +694,27 @@ bool DhtReader::any_enabled() const
  */
 void DhtReader::set_enabled( unsigned sensor, bool on )
 {
-  if( sensor >= SENSOR_COUNT || sensor >= MAX_SENSORS )
+  if( sensor >= sensors.size() )
   {
     return;
   }
 
-  if( enabled[sensor] == on )
+  SensorState &s = sensors[sensor];
+
+  if( s.enabled == on )
   {
     return;
   }
 
-  enabled[sensor] = on;
+  s.enabled = on;
 
-  failures[sensor] = 0;
-  never_answered[sensor] = 0;
-  disabled[sensor] = false;
-  reprobe_after[sensor] = 0;
+  s.failures = 0;
+  s.never_answered = 0;
+  s.disabled = false;
+  s.reprobe_after = 0;
 
-  readings[sensor].valid = false;
-  readings[sensor].last_result = Result::NO_RESPONSE;
+  s.reading.valid = false;
+  s.reading.last_result = Result::NO_RESPONSE;
 
   LOG.info( String( "sensor " ) + String( sensor ) +
             ( on ? " enabled" : " disabled" ) );

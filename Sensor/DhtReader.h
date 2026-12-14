@@ -7,6 +7,7 @@
 #include <Arduino.h>
 
 #include <limits>
+#include <vector>
 
 #include "SensorConfig.h"
 
@@ -76,8 +77,36 @@ public:
   static const char *result_name( Result result );
 
 protected:
-  static constexpr unsigned MAX_SENSORS = 2;
-  static constexpr unsigned SENSOR_PINS[MAX_SENSORS] = { PIN_DHT22_0, PIN_DHT22_1 };
+  /*
+   * Everything that belongs to one sensor. One vector of these replaces the
+   * dozen parallel arrays that were kept in sync by index before.
+   */
+  struct SensorState
+  {
+    unsigned pin = 0;
+
+    Reading reading;
+
+    float temp_offset = 0.0f;
+    bool enabled = false;
+
+    unsigned failures = 0;
+    bool ever_valid = false;
+
+    // a sensor that never answered is not retried every cycle: try
+    // DHT_NEVER_ANSWERED_READS times, then wait DHT_REPROBE_MS before the next
+    // attempt. Without this a sensor that is simply not wired floods the log
+    // and the UDP link forever.
+    unsigned never_answered = 0;
+    bool disabled = false;
+    unsigned long reprobe_after = 0;
+
+    // bookkeeping of the current failure run, to report how long a sensor was
+    // gone and whether the power cycle helped
+    unsigned long down_since = 0;
+    unsigned power_cycles_at_run_start = 0;
+    bool power_cycle_warning_done = false;
+  };
 
   enum class State
   {
@@ -88,25 +117,7 @@ protected:
     POWER_OFF,    // sensor power is switched off
   };
 
-  Reading readings[MAX_SENSORS];
-  float temp_offset[MAX_SENSORS] = {};
-  bool enabled[MAX_SENSORS] = {};
-  unsigned failures[MAX_SENSORS] = {};
-  bool ever_valid[MAX_SENSORS] = {};
-
-  // a sensor that never answered is not retried every cycle: try
-  // DHT_NEVER_ANSWERED_READS times, then wait DHT_REPROBE_MS before the next
-  // attempt. Without this a sensor that is simply not wired floods the log and
-  // the UDP link forever.
-  unsigned never_answered[MAX_SENSORS] = {};
-  bool disabled[MAX_SENSORS] = {};
-  unsigned long reprobe_after[MAX_SENSORS] = {};
-
-  // bookkeeping of the current failure run, to report how long a sensor was
-  // gone and whether the power cycle helped
-  unsigned long down_since[MAX_SENSORS] = {};
-  unsigned power_cycles_at_run_start[MAX_SENSORS] = {};
-  bool power_cycle_warning_done[MAX_SENSORS] = {};
+  std::vector<SensorState> sensors;
 
   State state = State::SETTLE;
   unsigned next_sensor = 0;
@@ -120,10 +131,10 @@ public:
   void begin();
   void run();
 
-  // compile time number of sensors (index range), not all of them have to be
-  // present: see enabled()
-  unsigned sensor_count() const { return SENSOR_COUNT; }
-  unsigned sensor_pin( unsigned sensor ) const { return SENSOR_PINS[sensor]; }
+  // number of sensors the firmware knows about (index range), not all of them
+  // have to be present: see is_enabled()
+  unsigned sensor_count() const { return sensors.size(); }
+  unsigned sensor_pin( unsigned sensor ) const;
 
   bool is_enabled( unsigned sensor ) const;
   void set_enabled( unsigned sensor, bool enabled );
@@ -141,7 +152,7 @@ public:
   void set_temp_offset( unsigned sensor, float offset );
   float get_temp_offset( unsigned sensor ) const;
 
-  const Reading &reading( unsigned sensor ) const { return readings[sensor]; }
+  const Reading &reading( unsigned sensor ) const;
 
   // true if at least one sensor delivered a valid value
   bool has_valid_reading() const;
