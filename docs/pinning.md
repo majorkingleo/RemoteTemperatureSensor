@@ -161,6 +161,36 @@ The BC337-xBK is **C-B-E** in TO-92. Many other TO-92 NPN parts (BC547,
 2N3904, ...) are **E-B-C** — verify the part before soldering, a swapped
 collector/emitter still "works" but with much lower gain.
 
+### Identify the legs and the topology with a multimeter
+
+Two different mistakes look similar and are told apart by two measurements:
+
+**1. Which leg is the base** (meter in diode mode): the leg that shows a diode
+drop (~0.7 V) to *both* other legs, with the red probe on it, is the base. The
+other two show no conduction between them.
+
+**2. Is the switch in the GND path or in the VCC path?** Measure the voltage
+across the transistor (collector to emitter) while it should be on:
+
+| Reading | Meaning |
+|---------|---------|
+| 0.05 … 0.3 V | correct, the transistor is saturated (switch) |
+| ~1 V | **emitter follower**, the transistor sits in the +3.3 V line |
+| ~3 V | transistor does not conduct at all (base drive problem) |
+
+An emitter follower loses V_BE by design: with the 1 kΩ/10 kΩ base divider the
+base sits at 3.00 V, the emitter at 2.26 V - measured on this build. The sensor
+then runs below its 3.3 V minimum.
+
+**3. Confirm the direction:** with GPIO16 HIGH, measure base → board GND
+(expect ~3.0 V) and base → sensor VCC (expect ~0.75 V). If the 0.75 V appears
+between base and *sensor VCC*, then the sensor node is the emitter - wrong
+topology.
+
+The NPN must switch the **ground** side: collector to the sensor GND, emitter to
+board GND, 3.3 V permanently on the sensor VCC. An NPN with the load on the
+emitter (high side) cannot work, that is a job for a PNP or a P-channel MOSFET.
+
 ### Alternatives
 
 - Logic-level N-MOSFET as a low-side switch on the DHT22 GND (drain to sensor
